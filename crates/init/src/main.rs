@@ -16,7 +16,7 @@ fn mount_fs(source: &str, target: &str, fstype: &str) {
             c_target.as_ptr(),
             c_fstype.as_ptr(),
             0,
-            std::ptr::null(),        
+            std::ptr::null(),
         )
     };
 
@@ -25,5 +25,34 @@ fn mount_fs(source: &str, target: &str, fstype: &str) {
     } else {
         let err = std::io::Error::last_os_error();
         eprintln!("[ WARN ] Failed to mount {}: {}", target, err);
+    }
+}
+
+fn main() {
+    println!("\n====================================");
+    println!("               Rux OS                 ");
+    println!("====================================\n");
+
+    mount_fs("proc", "/proc", "proc");
+    mount_fs("sysfs", "/sys", "sysfs");
+    mount_fs("devtmpfs", "/dev", "devtmpfs");
+
+    std::env::set_var("PATH", "/bin:/usr/bin:/sbin:/usr/sbin");
+    std::env::set_var("HOME", "/root");
+    std::env::set_var("TERM", "linux");
+
+    loop {
+        println!("[ INFO ] Starting the shell...");
+
+        match Command::new("/bin/sh").status() {
+            Ok(status) => {
+                println!("[INFO] Shell terminated ({}). Restarting...", status);
+            }
+            Err(e) => {
+                eprintln!("[ERR] Could not start /bin/sh: {}", e);
+                eprintln!("[INFO] Will be retried in 3 seconds...");
+                thread::sleep(Duration::from_secs(3));
+            }
+        }
     }
 }
