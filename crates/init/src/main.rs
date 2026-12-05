@@ -30,7 +30,7 @@ fn mount_fs(source: &str, target: &str, fstype: &str) {
 
 fn main() {
     println!("\n====================================");
-    println!("               Rux OS                 ");
+    println!("              Chitin OS                 ");
     println!("====================================\n");
 
     mount_fs("proc", "/proc", "proc");
