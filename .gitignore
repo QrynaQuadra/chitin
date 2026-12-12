@@ -5,3 +5,7 @@
 *.cpio.gz
 *.iso
 *.tar.zst
+
+# Local architecture spec (maintainer copy); PLAN.md stays tracked
+SPEC.md
+spec.local.md
