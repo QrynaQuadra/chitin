@@ -62,10 +62,10 @@ Long-term stack (distro + GUI):
 | Component        | Status      | Notes                                      |
 | ---------------- | ----------- | ------------------------------------------ |
 | Workspace        | Done        | Cargo workspace with `init`, `shell`, `molt` |
-| `init`           | In progress | Mounts, SIGCHLD reap, `/bin/shell` supervisor |
-| `shell`          | In progress | `chitin>` REPL + core builtins               |
+| `init`           | Working     | Mounts, SIGCHLD reap, `/bin/shell` supervisor (QEMU-verified) |
+| `shell`          | Working     | `chitin>` REPL + core builtins (Phase 1 scope) |
 | `molt`           | Planned     | Crate initialized, awaiting implementation  |
-| initramfs + QEMU | In progress | WSL2 scripts under `scripts/` (see `PLAN.md`) |
+| initramfs + QEMU | **Tested**  | WSL2: `build-all.sh` → `qemu-run.sh` boots to `chitin>` (Linux 6.6.64, BIOS) |
 | GUI / desktop    | Planned     | After console distro and system foundations |
 
 ## Repository Structure
