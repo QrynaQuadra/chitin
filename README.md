@@ -94,7 +94,7 @@ rustup target add x86_64-unknown-linux-musl
 ### Compile
 
 ```bash
-git clone https://github.com/<your-username>/chitin.git
+git clone https://github.com/QrynaQuadra/chitin.git
 cd chitin
 cargo build --release --target x86_64-unknown-linux-musl
 ```
