@@ -1,53 +1,72 @@
 # Chitin OS
 
-**A minimal, memory-safe Linux distribution userland written from scratch in Rust.**
+**A full Linux distribution built in Rust — from PID 1 to a graphical desktop.**
 
 [![Rust](https://img.shields.io/badge/language-Rust-orange.svg)](https://www.rust-lang.org/)
 [![Target](https://img.shields.io/badge/target-x86__64--unknown--linux--musl-blue.svg)](#building)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](#license)
 
-> No GNU coreutils. No BusyBox. Just the Linux kernel wrapped in a clean, static Rust userspace.
+> Chitin is a complete distro vision: custom userspace today, packaging and system services next, and a GUI desktop on top. Development starts minimal (no GNU coreutils, no BusyBox) and grows in layers.
 
-## Overview
+## Vision
 
-Chitin OS is an experimental Linux distribution focused on replacing traditional C-based userland utilities with custom, modular Rust crates.
+Chitin OS is a **Linux distribution**, not a throwaway experiment. The long-term goal is an installable system you can use daily: networking, users, services, packages, and eventually a **graphical environment** with applications and settings.
 
-Like biological chitin, it is designed to be tough, lightweight, and protective — forming a thin, self-contained layer directly over the Linux kernel.
+The codebase today is early — boot, console, and packaging foundations — but the product direction is fixed: **tough, lightweight, and understandable**, like biological chitin over the kernel.
 
 ### Core Principles
 
-- **Rust-First Userspace** — From PID 1 (`init`) to the interactive shell and package manager.
-- **Static & Self-Contained** — Statically linked via `musl` with zero dynamic library dependencies.
-- **Minimalist** — No bloated daemons or legacy abstractions; readable end-to-end.
-- **Transparent** — Every critical system path is kept concise and auditable.
+- **Rust-first userspace** — Critical path from `init` through shell, tools, and packaging in auditable Rust crates.
+- **Static and self-contained** — `musl` static binaries where practical; simple to ship in initramfs and root images.
+- **Grow in layers** — Prove boot and console first, then system distro features, then graphics — without rewriting the core each time.
+- **Transparent** — Prefer small, readable code over opaque legacy stacks.
 
 ## Architecture
 
+Near-term stack (what we are building now):
+
 ```text
 +-------------------------------------------------------+
-|  Layer 4: Userland Utilities     (shell, molt)        |
+|  Layer 4: Userland       (shell, molt, utilities)     |
 +-------------------------------------------------------+
-|  Layer 3: PID 1 Init System      (crates/init)        |
+|  Layer 3: PID 1          (crates/init)                |
 +-------------------------------------------------------+
-|  Layer 2: Linux Kernel           (vmlinuz)            |
+|  Layer 2: Linux Kernel   (vmlinuz)                    |
 +-------------------------------------------------------+
-|  Layer 1: Hardware / Emulator    (QEMU x86_64)        |
+|  Layer 1: Hardware       (QEMU x86_64, then bare metal)|
 +-------------------------------------------------------+
 ```
 
-- **`init`** — The first userspace process (PID 1). Mounts virtual filesystems (`/proc`, `/sys`, `/dev`) and supervises the shell.
-- **`shell`** — Custom interactive command-line shell *(in progress)*.
-- **`molt`** — Lightweight, domain-themed package manager *(planned)*.
+Long-term stack (distro + GUI):
+
+```text
++-------------------------------------------------------+
+|  Desktop & apps          (WM/DE, settings, browser…)  |
++-------------------------------------------------------+
+|  Graphics & session      (Wayland/compositor, login)  |
++-------------------------------------------------------+
+|  System distro           (molt, network, users, svc)  |
++-------------------------------------------------------+
+|  Console userspace       (init, shell, core tools)    |
++-------------------------------------------------------+
+|  Linux kernel + firmware                                |
++-------------------------------------------------------+
+```
+
+- **`init`** — PID 1: mounts virtual filesystems (`/proc`, `/sys`, `/dev`) and supervises the login shell.
+- **`shell`** — Interactive Chitin shell *(in progress)*.
+- **`molt`** — Package manager for Chitin *(planned)*.
 
 ## Current Status
 
 | Component        | Status      | Notes                                      |
 | ---------------- | ----------- | ------------------------------------------ |
-| Workspace        | Done        | Cargo workspace structured with 3 crates   |
+| Workspace        | Done        | Cargo workspace with `init`, `shell`, `molt` |
 | `init`           | Basic       | Core mounts + shell supervisor loop        |
 | `shell`          | Early       | Crate initialized, awaiting implementation |
 | `molt`           | Planned     | Crate initialized, awaiting implementation |
-| initramfs + QEMU | Not Started | Boot pipeline scripts not implemented yet  |
+| initramfs + QEMU | Not started | Boot pipeline scripts not implemented yet  |
+| GUI / desktop    | Planned     | After console distro and system foundations |
 
 ## Repository Structure
 
@@ -58,7 +77,7 @@ chitin/
 │   ├── init/          # PID 1 init system
 │   ├── shell/         # Interactive shell
 │   └── molt/          # Package manager
-└── scripts/           # Build, initramfs & QEMU boot scripts (planned)
+└── scripts/           # Build, initramfs & QEMU boot (planned)
 ```
 
 ## Building
@@ -66,7 +85,7 @@ chitin/
 ### Prerequisites
 
 - Rust toolchain (`rustup`)
-- Static `musl` target for `x86_64`:
+- Static `musl` target for x86_64:
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
@@ -75,38 +94,56 @@ rustup target add x86_64-unknown-linux-musl
 ### Compile
 
 ```bash
-git clone [https://github.com/](https://github.com/)<kullanici-adin>/chitin.git
+git clone https://github.com/<your-username>/chitin.git
 cd chitin
 cargo build --release --target x86_64-unknown-linux-musl
 ```
 
-Compiled static binaries will be located at:
+Release binaries:
 
 - `target/x86_64-unknown-linux-musl/release/init`
 - `target/x86_64-unknown-linux-musl/release/shell`
 - `target/x86_64-unknown-linux-musl/release/molt`
 
+On Windows you can develop and run `shell` with the host target (`cargo run -p shell`); Linux `musl` artifacts and QEMU boot are tested from Linux or WSL.
+
 ## Roadmap
 
-### Phase 1 — Foundation
-- [x] Set up Cargo workspace (`init`, `shell`, `molt`)
+### Phase 1 — Boot foundation
+
+- [x] Cargo workspace (`init`, `shell`, `molt`)
 - [x] Basic PID 1 `init` (virtual filesystem mounts + process supervisor)
-- [ ] Seamless `shell` spawning and signal handling in `init`
-- [ ] `initramfs` packaging and QEMU boot script
+- [ ] Spawn Chitin `shell` from `init` (replace reliance on `/bin/sh`)
+- [ ] initramfs packaging and QEMU boot script
 
-### Phase 2 — Shell
-- [ ] Interactive REPL loop (`chitin> `)
+### Phase 2 — Console distro
+
+- [ ] Interactive REPL (`chitin> `)
 - [ ] Core builtins (`help`, `echo`, `clear`, `exit`)
-- [ ] Filesystem navigation & inspection (`pwd`, `cd`, `ls`, `cat`)
-- [ ] External binary execution (`fork`/`exec`)
+- [ ] Filesystem commands (`pwd`, `cd`, `ls`, `cat`)
+- [ ] External binary execution (`fork`/`exec` on Linux)
+- [ ] Enough tools to use the system from the console without BusyBox
 
-### Phase 3 — Packaging (`molt`)
-- [ ] Core CLI commands (`molt add`, `molt shed`, `molt list`)
-- [ ] Minimal archive/package format & local repository support
+### Phase 3 — System distro (`molt` and services)
+
+- [ ] `molt` CLI (`molt add`, `molt shed`, `molt list`)
+- [ ] Minimal package format and local repository
+- [ ] Users, networking, and a simple service model
+
+### Phase 4 — Graphics foundation
+
+- [ ] Display stack (e.g. Wayland) and session/login
+- [ ] First graphical session booting under Chitin
+
+### Phase 5 — Desktop Chitin
+
+- [ ] Desktop environment or compositor + panel, file manager, settings
+- [ ] Application packaging via `molt`
+- [ ] Installer or live image for others to try
 
 ## Contributing
 
-Chitin OS is currently in early experimental development. Issues, feedback, and pull requests are welcome once the initial QEMU boot pipeline is operational.
+Chitin is in active early development. Feedback and contributions are welcome; the first milestone for wider testing is a reproducible QEMU boot to the Chitin shell.
 
 ## License
 
