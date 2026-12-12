@@ -62,10 +62,10 @@ Long-term stack (distro + GUI):
 | Component        | Status      | Notes                                      |
 | ---------------- | ----------- | ------------------------------------------ |
 | Workspace        | Done        | Cargo workspace with `init`, `shell`, `molt` |
-| `init`           | Basic       | Core mounts + shell supervisor loop        |
-| `shell`          | Early       | Crate initialized, awaiting implementation |
-| `molt`           | Planned     | Crate initialized, awaiting implementation |
-| initramfs + QEMU | Not started | Boot pipeline scripts not implemented yet  |
+| `init`           | In progress | Mounts, SIGCHLD reap, `/bin/shell` supervisor |
+| `shell`          | In progress | `chitin>` REPL + core builtins               |
+| `molt`           | Planned     | Crate initialized, awaiting implementation  |
+| initramfs + QEMU | In progress | WSL2 scripts under `scripts/` (see `PLAN.md`) |
 | GUI / desktop    | Planned     | After console distro and system foundations |
 
 ## Repository Structure
@@ -77,35 +77,41 @@ chitin/
 │   ├── init/          # PID 1 init system
 │   ├── shell/         # Interactive shell
 │   └── molt/          # Package manager
-└── scripts/           # Build, initramfs & QEMU boot (planned)
+├── kernel/
+│   └── VERSION        # Pinned Linux 6.6 LTS patch
+└── scripts/           # musl build, initramfs, kernel, QEMU (WSL2)
 ```
+
+See **`PLAN.md`** for phase checklist (local architecture details in gitignored `SPEC.md`).
 
 ## Building
 
 ### Prerequisites
 
-- Rust toolchain (`rustup`)
-- Static `musl` target for x86_64:
+- Rust (`rustup`), target: `x86_64-unknown-linux-musl`
+- **WSL2** (recommended): `build-essential`, `flex`, `bison`, `libelf-dev`, `libssl-dev`, `cpio`, `gzip`, `curl`, `qemu-system-x86_64`
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
 ```
 
-### Compile
+### Quick path (WSL2, from repo root)
 
 ```bash
-git clone https://github.com/QrynaQuadra/chitin.git
-cd chitin
+chmod +x scripts/*.sh
+./scripts/build-all.sh    # userspace + initramfs + kernel (6.6 LTS)
+./scripts/qemu-run.sh     # BIOS QEMU, rdinit=/bin/init
+```
+
+Kernel-only skip after first build: `SKIP_KERNEL=1 ./scripts/build-all.sh`
+
+### Manual compile
+
+```bash
 cargo build --release --target x86_64-unknown-linux-musl
 ```
 
-Release binaries:
-
-- `target/x86_64-unknown-linux-musl/release/init`
-- `target/x86_64-unknown-linux-musl/release/shell`
-- `target/x86_64-unknown-linux-musl/release/molt`
-
-On Windows you can develop and run `shell` with the host target (`cargo run -p shell`); Linux `musl` artifacts and QEMU boot are tested from Linux or WSL.
+On **Windows**, use `cargo run -p shell` on the host for shell iteration; musl + QEMU stay on WSL2/Linux.
 
 ## Roadmap
 
