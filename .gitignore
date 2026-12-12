@@ -6,6 +6,7 @@
 *.iso
 *.tar.zst
 
-# Local architecture spec (maintainer copy); PLAN.md stays tracked
+# Local maintainer docs (PLAN.md stays tracked)
 SPEC.md
 spec.local.md
+.cursorrules

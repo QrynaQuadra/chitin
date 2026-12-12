@@ -14,6 +14,12 @@ KERNEL_VERSION="$(tr -d '[:space:]' < "$ROOT/kernel/VERSION")"
 export KERNEL_VERSION
 export KERNEL_ARCHIVE="linux-${KERNEL_VERSION}.tar.xz"
 export KERNEL_URL="https://cdn.kernel.org/pub/linux/kernel/v6.x/${KERNEL_ARCHIVE}"
-export KERNEL_SRC_DIR="${KERNEL_SRC_DIR:-$BUILD_DIR/linux-${KERNEL_VERSION}}"
+# Kernel on drvfs (/mnt/c) breaks depfiles; keep sources on the Linux filesystem.
+if [[ "${ROOT}" == /mnt/* ]]; then
+  CHITIN_NATIVE="${CHITIN_NATIVE:-$HOME/.cache/chitin}"
+  export KERNEL_SRC_DIR="${KERNEL_SRC_DIR:-$CHITIN_NATIVE/linux-${KERNEL_VERSION}}"
+else
+  export KERNEL_SRC_DIR="${KERNEL_SRC_DIR:-$BUILD_DIR/linux-${KERNEL_VERSION}}"
+fi
 
 mkdir -p "$BUILD_DIR"

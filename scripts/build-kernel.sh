@@ -9,13 +9,33 @@ if [[ ! -f "$ARCHIVE_PATH" ]]; then
 fi
 
 if [[ ! -d "$KERNEL_SRC_DIR" ]]; then
-  echo "[chitin] Extracting kernel sources ..."
-  tar -xJf "$ARCHIVE_PATH" -C "$BUILD_DIR"
+  echo "[chitin] Extracting kernel sources to $KERNEL_SRC_DIR ..."
+  mkdir -p "$(dirname "$KERNEL_SRC_DIR")"
+  tar -xJf "$ARCHIVE_PATH" -C "$(dirname "$KERNEL_SRC_DIR")"
 fi
 
 cd "$KERNEL_SRC_DIR"
 export ARCH=x86_64
 export CROSS_COMPILE=""
+# Linux 6.6 + GCC 15 (C23 default) breaks realmode; prefer gcc-14 when installed.
+if [[ -z "${CC:-}" ]] && command -v gcc-12 >/dev/null; then
+  # Linux 6.6 x86 boot + Ubuntu's newer GCC: gcc-12 is the reliable combo.
+  export CC=gcc-12
+  export HOSTCC=gcc-12
+elif [[ -z "${CC:-}" ]] && command -v gcc-14 >/dev/null; then
+  export CC=gcc-14
+  export HOSTCC=gcc-14
+elif [[ -z "${CC:-}" ]] && command -v gcc-13 >/dev/null; then
+  export CC=gcc-13
+  export HOSTCC=gcc-13
+else
+  export HOSTCC="${HOSTCC:-gcc}"
+  export CC="${CC:-gcc}"
+  export HOSTCFLAGS="${HOSTCFLAGS:--std=gnu11}"
+  export KCFLAGS="${KCFLAGS:--std=gnu11}"
+fi
+export REALMODE_CFLAGS="${REALMODE_CFLAGS:--std=gnu11}"
+echo "[chitin] Kernel compiler: CC=${CC} HOSTCC=${HOSTCC} REALMODE_CFLAGS=${REALMODE_CFLAGS}"
 
 if [[ ! -f .config ]]; then
   echo "[chitin] Using defconfig + minimal QEMU/virtio/ext4 options ..."
@@ -40,7 +60,7 @@ if [[ ! -f .config ]]; then
 fi
 
 echo "[chitin] Building kernel (this may take a while) ..."
-make -j"$(nproc)"
+make -j"$(nproc)" REALMODE_CFLAGS="$REALMODE_CFLAGS"
 
 install -m 0644 arch/x86/boot/bzImage "$BUILD_DIR/vmlinuz"
 echo "[chitin] Kernel image: $BUILD_DIR/vmlinuz"

@@ -11,7 +11,7 @@ extern "C" fn on_sigchld(_: libc::c_int) {
 fn install_sigchld_handler() {
     unsafe {
         let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_handler = Some(on_sigchld);
+        sa.sa_sigaction = on_sigchld as *const () as usize;
         sa.sa_flags = libc::SA_RESTART | libc::SA_NOCLDSTOP;
         libc::sigemptyset(&mut sa.sa_mask);
         libc::sigaction(libc::SIGCHLD, &sa, std::ptr::null_mut());
