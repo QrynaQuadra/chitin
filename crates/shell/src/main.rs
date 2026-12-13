@@ -1,47 +1,15 @@
+mod builtins;
+mod exec;
+mod parse;
+
 use std::io::{self, Write};
+
+use parse::parse_pipeline;
 
 const PROMPT: &str = "chitin> ";
 
-fn clear_screen() {
-    // Works on Linux console and most modern terminals (including Windows).
-    print!("\x1b[2J\x1b[H");
-    let _ = io::stdout().flush();
-}
-
 fn print_banner() {
     println!("Chitin shell — type 'help' for builtins, 'exit' to quit.");
-}
-
-fn print_help() {
-    println!(
-        "\
-Built-in commands:
-  help          Show this message
-  echo [text…]  Print arguments
-  clear         Clear the screen
-  exit          Leave the shell"
-    );
-}
-
-fn run_line(line: &str) -> bool {
-    let line = line.trim();
-    if line.is_empty() {
-        return true;
-    }
-
-    let mut parts = line.split_whitespace();
-    let cmd = parts.next().unwrap();
-    let args: Vec<&str> = parts.collect();
-
-    match cmd {
-        "exit" | "quit" => return false,
-        "help" => print_help(),
-        "echo" => println!("{}", args.join(" ")),
-        "clear" => clear_screen(),
-        _ => eprintln!("chitin: unknown command '{cmd}'. Type 'help' for builtins."),
-    }
-
-    true
 }
 
 fn main() {
@@ -55,8 +23,20 @@ fn main() {
         match io::stdin().read_line(&mut line) {
             Ok(0) => break,
             Ok(_) => {
-                if !run_line(&line) {
-                    break;
+                match parse_pipeline(&line) {
+                    Ok(commands) => {
+                        if commands.is_empty() {
+                            continue;
+                        }
+                        if commands.len() == 1 && commands[0].words[0] == "exit" {
+                            break;
+                        }
+                        if commands.len() == 1 && commands[0].words[0] == "quit" {
+                            break;
+                        }
+                        let _ = exec::run_pipeline(&commands);
+                    }
+                    Err(e) => eprintln!("{e}"),
                 }
             }
             Err(e) => {

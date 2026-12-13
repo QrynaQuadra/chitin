@@ -54,19 +54,20 @@ Long-term stack (distro + GUI):
 ```
 
 - **`init`** — PID 1: mounts virtual filesystems (`/proc`, `/sys`, `/dev`) and supervises the login shell.
-- **`shell`** — Interactive Chitin shell *(in progress)*.
+- **`shell`** — Interactive Chitin shell (builtins, `PATH` exec, redirects, pipes).
+- **`tools`** — Static `/bin` utilities (`ls`, `cat`, `mkdir`, `rm`, `uname`).
 - **`molt`** — Package manager for Chitin *(planned)*.
 
 ## Current Status
 
 | Component        | Status      | Notes                                      |
 | ---------------- | ----------- | ------------------------------------------ |
-| Workspace        | Done        | Cargo workspace with `init`, `shell`, `molt` |
-| `init`           | Working     | Mounts, SIGCHLD reap, `/bin/shell` supervisor (QEMU-verified) |
-| `shell`          | Working     | `chitin>` REPL + core builtins (Phase 1 scope) |
-| `molt`           | Planned     | Crate initialized, awaiting implementation  |
-| initramfs + QEMU | **Tested**  | WSL2: `build-all.sh` → `qemu-run.sh` boots to `chitin>` (Linux 6.6.64, BIOS) |
-| GUI / desktop    | Planned     | After console distro and system foundations |
+| Workspace        | Done        | `init`, `shell`, `molt`, `tools` |
+| `init`           | **Tested**  | Phase 1 complete — QEMU-verified |
+| `shell` + `tools`| **Tested**  | **Phase 2 v1** — console distro approved (2026-12-13); see smoke below |
+| `molt`           | Planned     | Phase 3 |
+| initramfs + QEMU | **Tested**  | `build-all.sh` → `qemu-run.sh`; `scripts/qemu-smoke-phase2.sh` |
+| GUI / desktop    | Planned     | Phase 4–5 |
 
 ## Repository Structure
 
@@ -76,7 +77,8 @@ chitin/
 ├── crates/
 │   ├── init/          # PID 1 init system
 │   ├── shell/         # Interactive shell
-│   └── molt/          # Package manager
+│   ├── molt/          # Package manager
+│   └── tools/         # ls, cat, mkdir, rm, uname
 ├── kernel/
 │   └── VERSION        # Pinned Linux 6.6 LTS patch
 └── scripts/           # musl build, initramfs, kernel, QEMU (WSL2)
@@ -105,6 +107,13 @@ chmod +x scripts/*.sh
 
 Kernel-only skip after first build: `SKIP_KERNEL=1 ./scripts/build-all.sh`
 
+Phase 2 console smoke (WSL):
+
+```bash
+SKIP_KERNEL=1 ./scripts/build-all.sh
+./scripts/qemu-smoke-phase2.sh   # exit 0 = Phase 2 v1 checks passed
+```
+
 ### Manual compile
 
 ```bash
@@ -115,20 +124,18 @@ On **Windows**, use `cargo run -p shell` on the host for shell iteration; musl +
 
 ## Roadmap
 
-### Phase 1 — Boot foundation
+### Phase 1 — Boot foundation *(complete, tested)*
 
-- [x] Cargo workspace (`init`, `shell`, `molt`)
-- [x] Basic PID 1 `init` (virtual filesystem mounts + process supervisor)
-- [ ] Spawn Chitin `shell` from `init` (replace reliance on `/bin/sh`)
-- [ ] initramfs packaging and QEMU boot script
+- [x] Cargo workspace (`init`, `shell`, `molt`, `tools`)
+- [x] PID 1 `init` (mounts, SIGCHLD reap, `/bin/shell` supervisor)
+- [x] initramfs + kernel build scripts; QEMU boot to `chitin>`
 
-### Phase 2 — Console distro
+### Phase 2 — Console distro v1 *(complete, tested, approved 2026-12-13)*
 
-- [ ] Interactive REPL (`chitin> `)
-- [ ] Core builtins (`help`, `echo`, `clear`, `exit`)
-- [ ] Filesystem commands (`pwd`, `cd`, `ls`, `cat`)
-- [ ] External binary execution (`fork`/`exec` on Linux)
-- [ ] Enough tools to use the system from the console without BusyBox
+- [x] REPL (`chitin>`), builtins (`help`, `echo`, `clear`, `exit`, `cd`, `pwd`)
+- [x] Static tools in `/bin`: `ls` (`-a`, `-l`), `cat`, `mkdir`, `rm`, `uname`
+- [x] `PATH` execution, `$VAR`, redirects (`>`, `>>`), pipes (`|`)
+- [ ] Optional later: `cp`, `mv`, `wc`
 
 ### Phase 3 — System distro (`molt` and services)
 
@@ -149,7 +156,7 @@ On **Windows**, use `cargo run -p shell` on the host for shell iteration; musl +
 
 ## Contributing
 
-Chitin is in active early development. Feedback and contributions are welcome; the first milestone for wider testing is a reproducible QEMU boot to the Chitin shell.
+Chitin is in active development. **Phase 1** (boot) and **Phase 2 v1** (console) are tested in QEMU on WSL2; next focus is **Phase 3** (`molt`, disk, networking). Contributions welcome.
 
 ## License
 

@@ -1,6 +1,8 @@
 [workspace]
+resolver = "2"
 members = [
     "crates/init",
     "crates/molt",
     "crates/shell",
+    "crates/tools",
 ]
