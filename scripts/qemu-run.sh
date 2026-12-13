@@ -18,6 +18,8 @@ exec qemu-system-x86_64 \
   -machine pc \
   -cpu qemu64 \
   -m "${MEMORY:-512M}" \
+  -netdev user,id=net0 \
+  -device e1000,netdev=net0 \
   -kernel "$KERNEL" \
   -initrd "$INITRD" \
   -append "$CMDLINE" \

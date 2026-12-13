@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/chitin-net",
     "crates/init",
     "crates/molt",
     "crates/shell",

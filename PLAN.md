@@ -2,7 +2,7 @@
 
 Executable checklist derived from `SPEC.md` (local). Work **stops at Phase boundaries** for review unless noted.
 
-**Approval:** **approved — start Phase 1** (2026-12-12) · **approved — start Phase 2** (2026-12-13) · **Phase 2 v1 complete — tested & signed off** (2026-12-13).
+**Approval:** Phase 1–2 complete · **approved — start Phase 3** (2026-12-13) · **Phase 3 MVP code complete** (2026-12-13).
 
 **Legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 
@@ -92,33 +92,41 @@ Executable checklist derived from `SPEC.md` (local). Work **stops at Phase bound
 
 ---
 
+## `libc` budget (Rust-first)
+
+Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Phase 3 rule: **`molt` = std only**; new tools default std; **`chitin-net`** may add `libc` (document before merge).
+
+---
+
 ## Phase 3 — System distro
 
 **Exit criteria:** Local `.molt` via `molt add|shed|list|update|help`; optional **qcow2 ext4** persistence; **`chitin-net`** + supervisor; root-only, no login.
 
 ### 3.1 `molt`
 
-- [ ] `.molt` archive + `manifest.toml` (no hashes, no signing in MVP)
-- [ ] Registry `/var/lib/molt/`
+- [x] `.molt` archive + `manifest.toml` (no hashes, no signing in MVP)
+- [x] Registry `/var/lib/molt/`
 
 ### 3.2 Persistent disk
 
-- [ ] `scripts/build-disk.sh`: qcow2 + **ext4**
-- [ ] Boot: **`root=`** + simple **`switch_root`** (per SPEC)
+- [x] `scripts/build-disk.sh`: raw **ext4** image (`chitin-disk.img`)
+- [x] Boot: **`root=`** + simple **`switch_root`** in `init` (see `docs/phase3-disk.md`)
 
 ### 3.3 Network
 
-- [ ] `/etc/chitin/network.toml`
-- [ ] **`/bin/chitin-net`** (single tool)
-- [ ] Supervised from `init`
+- [x] `/etc/chitin/network.toml`
+- [x] **`/bin/chitin-net`** (`apply`; `libc` for ioctls)
+- [x] Boot via `services.toml` (`chitin-net apply`)
 
 ### 3.4 `init` supervisor
 
-- [ ] `/etc/chitin/services.toml` — loopback + static net minimum
+- [x] `/etc/chitin/services.toml` — one-shot boot commands
 
 ### 3.5 Packaging
 
-- [ ] Disk install docs; example `.molt` package
+- [x] `docs/phase3-disk.md`; `scripts/build-example-molt.sh`; QEMU `scripts/qemu-smoke-phase3.sh`
+
+**Phase 3 review gate:** `build-all.sh` + `qemu-smoke-phase2.sh` + `qemu-smoke-phase3.sh` — **QEMU smoke passed** (2026-12-13). Maintainer **sign-off** after repeating locally; optional disk boot via `docs/phase3-disk.md`.
 
 ---
 
@@ -143,13 +151,13 @@ Executable checklist derived from `SPEC.md` (local). Work **stops at Phase bound
 |------|--------|
 | `init` | Phase 1 complete |
 | `shell` + `tools` | **Phase 2 v1** complete (QEMU smoke) |
-| `molt` | Stub — Phase 3 next |
-| Scripts / kernel | `vmlinuz` + initramfs with full `/bin` toolset |
+| `molt` + `chitin-net` | Phase 3 v1 smoke OK |
+| Scripts / kernel | `vmlinuz`, disk + smoke scripts |
+| `libc` binary score | **~22%** — see `docs/libc-budget.md` |
 
 ---
 
-## Active sprint (Phase 3 — not started until **approved — start Phase 3**)
+## Active sprint (post–Phase 3)
 
-1. `molt` MVP (`add`, `shed`, `list`, …)
-2. Optional qcow2/ext4 persistent root
-3. `chitin-net` + `init` service supervisor
+1. Maintainer **Phase 3 sign-off** (repeat smoke scripts)
+2. Phase 4+ only after **`approved — start Phase 4`** (or equivalent)

@@ -1,0 +1,8 @@
+# Shipped into initramfs (QEMU e1000 on 10.0.2.0/24 user network).
+[loopback]
+interface = "lo"
+
+[ethernet]
+interface = "eth0"
+address = "10.0.2.15"
+netmask = "255.255.255.0"

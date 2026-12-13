@@ -1,0 +1,3 @@
+# Boot-time one-shot commands (Phase 3 MVP).
+[[oneshot]]
+command = "/bin/chitin-net apply"

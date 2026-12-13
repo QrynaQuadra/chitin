@@ -4,7 +4,8 @@ source "$(dirname "$0")/common.sh"
 
 BIN_DIR="$CARGO_TARGET_DIR/$TARGET/release"
 TOOL_BINS=(ls cat mkdir rm uname)
-for bin in init shell "${TOOL_BINS[@]}"; do
+REQUIRED_BINS=(init shell molt chitin-net "${TOOL_BINS[@]}")
+for bin in "${REQUIRED_BINS[@]}"; do
   if [[ ! -f "$BIN_DIR/$bin" ]]; then
     echo "[chitin] Missing $BIN_DIR/$bin — run scripts/build-userspace.sh first." >&2
     exit 1
@@ -17,17 +18,20 @@ mkdir -p "$ROOTFS_DIR"/{bin,etc,proc,sys,dev,tmp,run,var/lib/molt,etc/chitin}
 
 install -m 0755 "$BIN_DIR/init" "$ROOTFS_DIR/bin/init"
 install -m 0755 "$BIN_DIR/shell" "$ROOTFS_DIR/bin/shell"
+install -m 0755 "$BIN_DIR/molt" "$ROOTFS_DIR/bin/molt"
+install -m 0755 "$BIN_DIR/chitin-net" "$ROOTFS_DIR/bin/chitin-net"
 ln -sf shell "$ROOTFS_DIR/bin/sh"
 for bin in "${TOOL_BINS[@]}"; do
   install -m 0755 "$BIN_DIR/$bin" "$ROOTFS_DIR/bin/$bin"
 done
 
-# Optional: ship molt early
-if [[ -f "$BIN_DIR/molt" ]]; then
-  install -m 0755 "$BIN_DIR/molt" "$ROOTFS_DIR/bin/molt"
-fi
+install -m 0644 "$ROOT/etc/chitin/network.toml" "$ROOTFS_DIR/etc/chitin/network.toml"
+install -m 0644 "$ROOT/etc/chitin/services.toml" "$ROOTFS_DIR/etc/chitin/services.toml"
 
-touch "$ROOTFS_DIR/etc/chitin/.keep"
+if [[ ! -f "$BUILD_DIR/example-hello.molt" ]]; then
+  "$ROOT/scripts/build-example-molt.sh"
+fi
+install -m 0644 "$BUILD_DIR/example-hello.molt" "$ROOTFS_DIR/var/lib/molt/example-hello.molt"
 
 echo "[chitin] Rootfs ready."
-find "$ROOTFS_DIR" -maxdepth 3 -type f -o -type l | sort
+find "$ROOTFS_DIR" -maxdepth 4 \( -type f -o -type l \) | sort

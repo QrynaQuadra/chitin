@@ -1,3 +1,6 @@
+mod services;
+mod switch_root;
+
 use std::ffi::CString;
 use std::fs;
 use std::process::Command;
@@ -19,67 +22,71 @@ fn install_sigchld_handler() {
 }
 
 fn reap_zombies() {
-  loop {
-    let mut status: libc::c_int = 0;
-    let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-    if pid <= 0 {
-      break;
+    loop {
+        let mut status: libc::c_int = 0;
+        let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+        if pid <= 0 {
+            break;
+        }
     }
-  }
 }
 
 fn mount_fs(source: &str, target: &str, fstype: &str) {
-  let _ = fs::create_dir_all(target);
-  let c_source = CString::new(source).unwrap();
-  let c_target = CString::new(target).unwrap();
-  let c_fstype = CString::new(fstype).unwrap();
+    let _ = fs::create_dir_all(target);
+    let c_source = CString::new(source).unwrap();
+    let c_target = CString::new(target).unwrap();
+    let c_fstype = CString::new(fstype).unwrap();
 
-  let res = unsafe {
-    libc::mount(
-      c_source.as_ptr(),
-      c_target.as_ptr(),
-      c_fstype.as_ptr(),
-      0,
-      std::ptr::null(),
-    )
-  };
+    let res = unsafe {
+        libc::mount(
+            c_source.as_ptr(),
+            c_target.as_ptr(),
+            c_fstype.as_ptr(),
+            0,
+            std::ptr::null(),
+        )
+    };
 
-  if res == 0 {
-    println!("[ OK ] Mounted {} --> {}", fstype, target);
-  } else {
-    let err = std::io::Error::last_os_error();
-    eprintln!("[ WARN ] Failed to mount {}: {}", target, err);
-  }
+    if res == 0 {
+        println!("[ OK ] Mounted {} --> {}", fstype, target);
+    } else {
+        let err = std::io::Error::last_os_error();
+        eprintln!("[ WARN ] Failed to mount {}: {}", target, err);
+    }
 }
 
 fn main() {
-  println!("\n====================================");
-  println!("              Chitin OS                 ");
-  println!("====================================\n");
+    println!("\n====================================");
+    println!("              Chitin OS                 ");
+    println!("====================================\n");
 
-  install_sigchld_handler();
+    install_sigchld_handler();
 
-  mount_fs("proc", "/proc", "proc");
-  mount_fs("sysfs", "/sys", "sysfs");
-  mount_fs("devtmpfs", "/dev", "devtmpfs");
+    mount_fs("proc", "/proc", "proc");
+    mount_fs("sysfs", "/sys", "sysfs");
+    mount_fs("devtmpfs", "/dev", "devtmpfs");
 
-  std::env::set_var("PATH", "/bin");
-  std::env::set_var("HOME", "/root");
-  std::env::set_var("TERM", "linux");
+    switch_root::maybe_switch_root(mount_fs);
 
-  loop {
-    println!("[ INFO ] Starting the shell...");
+    services::run_boot_services();
 
-    match Command::new("/bin/shell").status() {
-      Ok(status) => {
-        reap_zombies();
-        println!("[ INFO ] Shell terminated ({status}). Restarting...");
-      }
-      Err(e) => {
-        eprintln!("[ ERR ] Could not start /bin/shell: {e}");
-        eprintln!("[ INFO ] Will be retried in 3 seconds...");
-        thread::sleep(Duration::from_secs(3));
-      }
+    std::env::set_var("PATH", "/bin");
+    std::env::set_var("HOME", "/root");
+    std::env::set_var("TERM", "linux");
+
+    loop {
+        println!("[ INFO ] Starting the shell...");
+
+        match Command::new("/bin/shell").status() {
+            Ok(status) => {
+                reap_zombies();
+                println!("[ INFO ] Shell terminated ({status}). Restarting...");
+            }
+            Err(e) => {
+                eprintln!("[ ERR ] Could not start /bin/shell: {e}");
+                eprintln!("[ INFO ] Will be retried in 3 seconds...");
+                thread::sleep(Duration::from_secs(3));
+            }
+        }
     }
-  }
 }

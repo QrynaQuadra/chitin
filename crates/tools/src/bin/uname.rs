@@ -1,69 +1,43 @@
 use std::env;
-use std::ffi::CStr;
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 
-#[repr(C)]
-struct Utsname {
-    sysname: [libc::c_char; 65],
-    nodename: [libc::c_char; 65],
-    release: [libc::c_char; 65],
-    version: [libc::c_char; 65],
-    machine: [libc::c_char; 65],
-    domainname: [libc::c_char; 65],
-}
-
-fn field(bytes: &[libc::c_char]) -> &str {
-    unsafe {
-        CStr::from_ptr(bytes.as_ptr())
-            .to_str()
-            .unwrap_or("")
-    }
+fn read_sys(path: &str) -> io::Result<String> {
+    let s = fs::read_to_string(path)?;
+    Ok(s.trim().to_string())
 }
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let all = args.iter().any(|a| a == "-a");
-    let kernel = args.is_empty() || args.iter().any(|a| a == "-s");
-    let release = args.iter().any(|a| a == "-r");
+    let show_s = args.is_empty() || args.iter().any(|a| a == "-s");
+    let show_r = args.iter().any(|a| a == "-r");
 
-    #[cfg(not(unix))]
+    #[cfg(not(target_os = "linux"))]
     {
-        let _ = tools::err("uname", "not supported on this platform");
+        let _ = tools::err("uname", "supported on Linux only");
         std::process::exit(1);
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     {
-        let mut uts = Utsname {
-            sysname: [0; 65],
-            nodename: [0; 65],
-            release: [0; 65],
-            version: [0; 65],
-            machine: [0; 65],
-            domainname: [0; 65],
-        };
-        if unsafe { libc::uname(&mut uts as *mut _ as *mut libc::utsname) } != 0 {
-            let _ = tools::err("uname", "system call failed");
-            std::process::exit(1);
-        }
-        let stdout = io::stdout();
-        let mut out = stdout.lock();
+        let sysname = read_sys("/proc/sys/kernel/ostype").unwrap_or_else(|_| "Linux".into());
+        let kernel_release = read_sys("/proc/sys/kernel/osrelease").unwrap_or_default();
+        let machine = read_sys("/proc/sys/kernel/arch")
+            .unwrap_or_else(|_| env::consts::ARCH.to_string());
+        let nodename = read_sys("/proc/sys/kernel/hostname").unwrap_or_else(|_| "(none)".into());
+        let version = fs::read_to_string("/proc/version")
+            .map(|l| l.lines().next().unwrap_or("").to_string())
+            .unwrap_or_default();
+
         if all {
-            let _ = writeln!(
-                out,
-                "{} {} {} {} {}",
-                field(&uts.sysname),
-                field(&uts.nodename),
-                field(&uts.release),
-                field(&uts.version),
-                field(&uts.machine),
-            );
+            println!("{sysname} {nodename} {kernel_release} {version} {machine}");
         } else {
-            if kernel {
-                let _ = writeln!(out, "{}", field(&uts.sysname));
+            if show_s {
+                println!("{sysname}");
             }
-            if release {
-                let _ = writeln!(out, "{}", field(&uts.release));
+            if show_r {
+                println!("{kernel_release}");
             }
         }
     }

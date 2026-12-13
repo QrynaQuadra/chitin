@@ -56,17 +56,18 @@ Long-term stack (distro + GUI):
 - **`init`** — PID 1: mounts virtual filesystems (`/proc`, `/sys`, `/dev`) and supervises the login shell.
 - **`shell`** — Interactive Chitin shell (builtins, `PATH` exec, redirects, pipes).
 - **`tools`** — Static `/bin` utilities (`ls`, `cat`, `mkdir`, `rm`, `uname`).
-- **`molt`** — Package manager for Chitin *(planned)*.
+- **`molt`** — Package manager (`.molt` archives, local registry).
+- **`chitin-net`** — Static IP + loopback setup (`/etc/chitin/network.toml`).
 
 ## Current Status
 
 | Component        | Status      | Notes                                      |
 | ---------------- | ----------- | ------------------------------------------ |
-| Workspace        | Done        | `init`, `shell`, `molt`, `tools` |
-| `init`           | **Tested**  | Phase 1 complete — QEMU-verified |
-| `shell` + `tools`| **Tested**  | **Phase 2 v1** — console distro approved (2026-12-13); see smoke below |
-| `molt`           | Planned     | Phase 3 |
-| initramfs + QEMU | **Tested**  | `build-all.sh` → `qemu-run.sh`; `scripts/qemu-smoke-phase2.sh` |
+| Workspace        | Done        | `init`, `shell`, `molt`, `tools`, `chitin-net` |
+| `init`           | **Tested**  | Phase 1 + `switch_root` + boot `services.toml` |
+| `shell` + `tools`| **Tested**  | Phase 2 v1 (2026-12-13) |
+| `molt` + net     | **Tested**  | Phase 3 v1 — `qemu-smoke-phase3.sh` exit 0 (2026-12-13) |
+| initramfs + QEMU | **Tested**  | `build-all.sh`; user **e1000** + `netdev user` in `qemu-run.sh` |
 | GUI / desktop    | Planned     | Phase 4–5 |
 
 ## Repository Structure
@@ -78,7 +79,10 @@ chitin/
 │   ├── init/          # PID 1 init system
 │   ├── shell/         # Interactive shell
 │   ├── molt/          # Package manager
+│   ├── chitin-net/    # Static network setup
 │   └── tools/         # ls, cat, mkdir, rm, uname
+├── etc/chitin/        # network.toml, services.toml (→ rootfs)
+├── docs/              # libc-budget.md, phase3-disk.md
 ├── kernel/
 │   └── VERSION        # Pinned Linux 6.6 LTS patch
 └── scripts/           # musl build, initramfs, kernel, QEMU (WSL2)
@@ -102,16 +106,24 @@ rustup target add x86_64-unknown-linux-musl
 ```bash
 chmod +x scripts/*.sh
 ./scripts/build-all.sh    # userspace + initramfs + kernel (6.6 LTS)
-./scripts/qemu-run.sh     # BIOS QEMU, rdinit=/bin/init
+./scripts/qemu-run.sh     # BIOS QEMU, virtio e1000, rdinit=/bin/init
 ```
 
 Kernel-only skip after first build: `SKIP_KERNEL=1 ./scripts/build-all.sh`
 
-Phase 2 console smoke (WSL):
+Smoke tests (WSL; each script should exit **0**):
 
 ```bash
-SKIP_KERNEL=1 ./scripts/build-all.sh
-./scripts/qemu-smoke-phase2.sh   # exit 0 = Phase 2 v1 checks passed
+./scripts/build-all.sh
+./scripts/qemu-smoke-phase2.sh
+./scripts/qemu-smoke-phase3.sh   # molt + chitin-net at boot
+```
+
+Optional **ext4 root disk** (see `docs/phase3-disk.md`). On `/mnt/c/...` clones, loop mount may require root:
+
+```bash
+wsl -u root ./scripts/build-disk.sh   # image under ~/.cache/chitin/ on drvfs
+./scripts/qemu-run-disk.sh             # root=/dev/vda + initramfs switch_root
 ```
 
 ### Manual compile
@@ -137,11 +149,12 @@ On **Windows**, use `cargo run -p shell` on the host for shell iteration; musl +
 - [x] `PATH` execution, `$VAR`, redirects (`>`, `>>`), pipes (`|`)
 - [ ] Optional later: `cp`, `mv`, `wc`
 
-### Phase 3 — System distro (`molt` and services)
+### Phase 3 — System distro v1 *(tested in QEMU, 2026-12-13)*
 
-- [ ] `molt` CLI (`molt add`, `molt shed`, `molt list`)
-- [ ] Minimal package format and local repository
-- [ ] Users, networking, and a simple service model
+- [x] `molt` — `.molt` tar.gz, `add|shed|list|update|help`, registry `/var/lib/molt/`
+- [x] `chitin-net apply` (boot via `services.toml`); QEMU **10.0.2.15** on `eth0`
+- [x] ext4 disk scripts + `switch_root` in `init` (manual `qemu-run-disk.sh`)
+- [x] **`libc` ~22%** of `/bin` bins — `docs/libc-budget.md` (`init`, `chitin-net` only)
 
 ### Phase 4 — Graphics foundation
 
@@ -156,7 +169,7 @@ On **Windows**, use `cargo run -p shell` on the host for shell iteration; musl +
 
 ## Contributing
 
-Chitin is in active development. **Phase 1** (boot) and **Phase 2 v1** (console) are tested in QEMU on WSL2; next focus is **Phase 3** (`molt`, disk, networking). Contributions welcome.
+Chitin is in active development. **Phases 1–3 v1** are exercised via WSL2 `build-all.sh` and QEMU smoke scripts. **Phase 4+** waits for an explicit approval gate. Contributions welcome.
 
 ## License
 
