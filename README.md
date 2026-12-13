@@ -12,7 +12,7 @@
 
 Chitin OS is a **Linux distribution**, not a throwaway experiment. The long-term goal is an installable system you can use daily: networking, users, services, packages, and eventually a **graphical environment** with applications and settings.
 
-The codebase today is early — boot, console, and packaging foundations — but the product direction is fixed: **tough, lightweight, and understandable**, like biological chitin over the kernel.
+The codebase today delivers **Phases 1–3 v1** — boot, minimal console, local **`molt`**, and static networking — as a **boot + basic skeleton**. **Phase 3.5** (design recorded; implementation gated) adds console breadth, **object-oriented shell** (IR + `open`/`pick`), **`.chsh` scripting**, and **`molt` v2** with an HTTPS package index. Long-term direction: **tough, lightweight, and understandable**, like biological chitin over the kernel.
 
 ### Core Principles
 
@@ -54,9 +54,9 @@ Long-term stack (distro + GUI):
 ```
 
 - **`init`** — PID 1: mounts virtual filesystems (`/proc`, `/sys`, `/dev`) and supervises the login shell.
-- **`shell`** — Interactive Chitin shell (builtins, `PATH` exec, redirects, pipes).
-- **`tools`** — Static `/bin` utilities (`ls`, `cat`, `mkdir`, `rm`, `uname`).
-- **`molt`** — Package manager (`.molt` archives, local registry).
+- **`shell`** — Interactive Chitin shell (builtins, `PATH` exec, redirects, pipes; Phase 3.5 adds IR verbs and object pipes).
+- **`tools`** — Static `/bin` utilities (`ls`, `cat`, `mkdir`, `rm`, `uname`; Tier-1 expansion in Phase 3.5).
+- **`molt`** — Package manager (`.molt` archives, registry; Phase 3.5: v2 CLI + static HTTPS repo + install TUI).
 - **`chitin-net`** — Static IP + loopback setup (`/etc/chitin/network.toml`).
 
 ## Current Status
@@ -66,9 +66,10 @@ Long-term stack (distro + GUI):
 | Workspace        | Done        | `init`, `shell`, `molt`, `tools`, `chitin-net` |
 | `init`           | **Tested**  | Phase 1 + `switch_root` + boot `services.toml` |
 | `shell` + `tools`| **Tested**  | Phase 2 v1 (2026-12-13) |
-| `molt` + net     | **Tested**  | Phase 3 v1 — `qemu-smoke-phase3.sh` exit 0 (2026-12-13) |
+| `molt` + net     | **Signed off** | Phase 3 v1 milestone (2026-12-13); not wide-CLI beta |
+| **Phase 3.5**    | **Design** | Object shell, `.chsh`, `molt` v2 + VPS — see `PLAN.md` (code after approval) |
 | initramfs + QEMU | **Tested**  | `build-all.sh`; user **e1000** + `netdev user` in `qemu-run.sh` |
-| GUI / desktop    | Planned     | Phase 4–5 |
+| GUI / desktop    | Planned     | Phase 4–5 (after Phase 3.5 review) |
 
 ## Repository Structure
 
@@ -88,7 +89,7 @@ chitin/
 └── scripts/           # musl build, initramfs, kernel, QEMU (WSL2)
 ```
 
-See **`PLAN.md`** for phase checklist (local architecture details in gitignored `SPEC.md`).
+See **`PLAN.md`** for the phase checklist through **Phase 3.5** (tracks A–D). Detailed architecture lives in maintainer-local gitignored **`SPEC.md`** (Envelope IR, `.chsh` / `.kit`, `molt` v2).
 
 ## Building
 
@@ -147,14 +148,36 @@ On **Windows**, use `cargo run -p shell` on the host for shell iteration; musl +
 - [x] REPL (`chitin>`), builtins (`help`, `echo`, `clear`, `exit`, `cd`, `pwd`)
 - [x] Static tools in `/bin`: `ls` (`-a`, `-l`), `cat`, `mkdir`, `rm`, `uname`
 - [x] `PATH` execution, `$VAR`, redirects (`>`, `>>`), pipes (`|`)
-- [ ] Optional later: `cp`, `mv`, `wc`
 
-### Phase 3 — System distro v1 *(tested in QEMU, 2026-12-13)*
+### Phase 3 — System distro v1 *(signed off 2026-12-13; QEMU MVP scope)*
+
+Frozen baseline **boot + basic skeleton** — not a daily-driver / wide CLI.
 
 - [x] `molt` — `.molt` tar.gz, `add|shed|list|update|help`, registry `/var/lib/molt/`
 - [x] `chitin-net apply` (boot via `services.toml`); QEMU **10.0.2.15** on `eth0`
 - [x] ext4 disk scripts + `switch_root` in `init` (manual `qemu-run-disk.sh`)
 - [x] **`libc` ~22%** of `/bin` bins — `docs/libc-budget.md` (`init`, `chitin-net` only)
+
+### Phase 3.5 — Console usability, object shell, scripting & molt v2 *(design 2026-12-13)*
+
+**Short name:** Phase 3.5. Implementation starts after maintainer **`approved — start Phase 3.5`**.
+
+**Tracks** (see `PLAN.md` Definition of Done):
+
+| Track | Focus |
+| ----- | ----- |
+| **A ∥ B** | Tier-1 **`tools`** (`cp`, `mv`, `wc`, `grep`, `head`, `tail`, `find`, …) **parallel with** shell **Envelope IR**, verbs (`open`, `pick`, `focus`, `filter`, `show`), **object pipe** |
+| **C** | **`.chsh`** scripts (`#!/bin/chitin-sh`), `let` / `if` / `while` / `for` |
+| **D** | **`molt` v2** (`install`, `remove`, `list`, `upgrade`, `sync`, `inspect`; `shed` alias), HTTPS **`index.json`** + `.molt` artifacts, interactive **`molt install <pkg>`** TUI (`crossterm`) |
+
+**Deferred to Phase 3.6:** `fn` and **`.kit`** module import.
+
+- [ ] Track A — tools breadth + optional `--chitin` JSONL output
+- [ ] Track B — object shell + pipe semantics
+- [ ] Track C — Chitin Scripting MVP
+- [ ] Track D — remote packages + `molt` v2 CLI
+
+**Constraints:** Rust-first; keep **`libc` binary score ~22%** (`init` + `chitin-net` only).
 
 ### Phase 4 — Graphics foundation
 
@@ -169,7 +192,7 @@ On **Windows**, use `cargo run -p shell` on the host for shell iteration; musl +
 
 ## Contributing
 
-Chitin is in active development. **Phases 1–3 v1** are exercised via WSL2 `build-all.sh` and QEMU smoke scripts. **Phase 4+** waits for an explicit approval gate. Contributions welcome.
+Chitin is in active development. **Phases 1–3 v1** are exercised via WSL2 `build-all.sh` and QEMU smoke scripts. **Phase 3.5** is specified in `PLAN.md` / local `SPEC.md`; code lands after the phase approval gate. **Phase 4+** follows Phase 3.5 review. Contributions welcome.
 
 ## License
 
