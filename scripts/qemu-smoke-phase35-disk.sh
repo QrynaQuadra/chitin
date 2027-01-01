@@ -19,7 +19,9 @@ boot() { # <runner> <command…>
 
 boot qemu-run-disk.sh 'molt add /var/lib/molt/example-hello.molt' 'grep vda /proc/mounts'
 expect '/dev/vda / ext4 .*'
-boot qemu-run-disk.sh 'hello' # QEMU was killed right after the install
+# QEMU was killed right after the install. The socket file of the first boot is still on the disk.
+boot qemu-run-disk.sh 'hello' 'service stop nope'
+expect "service: no service 'nope' in services\\.toml"
 expect 'hello package 0\.1\.0'
 boot qemu-run.sh 'echo fallback-shell'
 expect 'fallback-shell'
