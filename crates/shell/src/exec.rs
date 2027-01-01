@@ -10,6 +10,7 @@ use crate::builtins;
 use crate::ir::{parse_jsonl, Envelope};
 use crate::object::{by_index, from_path, render, Style};
 use crate::parse::{self, Command, Part, Pipeline, Source, Stmt, StmtKind};
+use crate::term::{interrupted, Terminal};
 use crate::value::Value;
 
 #[derive(Default)]
@@ -21,11 +22,15 @@ pub struct Shell {
     picked: Option<Vec<Envelope>>,
     focus: Vec<PathBuf>,
     pub status: i32,
+    /// Set in an interactive shell on a terminal.
+    pub terminal: Option<Terminal>,
 }
 
 #[derive(Debug)]
 pub enum Stop {
     Exit(i32),
+    /// Ctrl-C in the interactive shell.
+    Interrupted,
     /// Script error: line (and column for parse errors) plus message.
     Error { line: usize, col: Option<usize>, msg: String, incomplete: bool },
 }
@@ -61,6 +66,7 @@ enum Failure {
     /// The script itself is wrong: stop it.
     Fatal(String),
     Exit(i32),
+    Interrupted,
 }
 
 impl From<String> for Failure {
@@ -86,12 +92,17 @@ impl Shell {
     }
 
     fn block(&mut self, stmts: &[Stmt]) -> Result<(), Stop> {
+        // Checked here so that `while (true) { }` ends too.
+        if interrupted() {
+            return Err(Stop::Interrupted);
+        }
         stmts.iter().try_for_each(|stmt| self.stmt(stmt))
     }
 
     fn stmt(&mut self, stmt: &Stmt) -> Result<(), Stop> {
         let stop = |f: Failure| match f {
             Failure::Exit(code) => Stop::Exit(code),
+            Failure::Interrupted => Stop::Interrupted,
             Failure::Command(_, msg) | Failure::Fatal(msg) => {
                 Stop::Error { line: stmt.line, col: None, msg, incomplete: false }
             }
@@ -190,10 +201,16 @@ impl Shell {
         }
         let count = children.len();
         for (i, child) in children.iter_mut().enumerate() {
-            let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(1);
+            let code = wait(child);
             if wait_last && i + 1 == count {
                 self.status = code;
             }
+            if code == INTERRUPTED && self.terminal.is_some() && result.is_ok() {
+                result = Err(Failure::Interrupted);
+            }
+        }
+        if let Some(terminal) = &self.terminal {
+            terminal.reclaim();
         }
         result.map(|()| stream)
     }
@@ -305,8 +322,8 @@ impl Shell {
                 }
             }
             "open" => Stream::Objects(self.open(args)?),
-            _ if name == "ls" || (name == "molt" && args.first().is_some_and(|a| a == "list")) => {
-                Stream::Objects(self.listing(name, args)?)
+            _ if name == "ls" || name == "ps" || (name == "molt" && args.first().is_some_and(|a| a == "list")) => {
+                Stream::Objects(self.listing(name, args, children)?)
             }
             _ => {
                 let capture = target.is_none() && (!last || mode == Mode::Capture);
@@ -315,7 +332,22 @@ impl Shell {
                     None if capture => Stdio::piped(),
                     None => Stdio::inherit(),
                 };
-                let out = spawn(name, args, input, stdout, children)?;
+                let mut args = args.to_vec();
+                // `ps | filter … | kill`: the objects name the processes.
+                if let ("kill", Stream::Objects(l)) = (name, &input) {
+                    if l.items.is_empty() {
+                        return Ok(Stream::Text(Vec::new()));
+                    }
+                    for e in &l.items {
+                        match e.fields.get("pid") {
+                            Some(Value::Int(pid)) => args.push(pid.to_string()),
+                            _ => return Err(Failure::Fatal("kill: needs processes from ps".into())),
+                        }
+                    }
+                    input = Stream::Inherit;
+                }
+                let job = children.first().map(Child::id);
+                let out = spawn(name, &args, input, stdout, children, self.terminal.as_ref(), job)?;
                 return Ok(out.map_or(Stream::Text(Vec::new()), Stream::Pipe));
             }
         };
@@ -422,17 +454,22 @@ impl Shell {
     }
 
     /// Run a listing producer in object mode.
-    fn listing(&mut self, name: &str, args: &[String]) -> Result<Listing, Failure> {
+    fn listing(&mut self, name: &str, args: &[String], job: &[Child]) -> Result<Listing, Failure> {
         let long = name == "ls" && args.iter().any(|a| a == "-l");
         let mut argv: Vec<String> = args.iter().filter(|a| !long || *a != "-l").cloned().collect();
         argv.push("--chitin".into());
         let mut children = Vec::new();
         let mut text = String::new();
-        if let Some(mut out) = spawn(name, &argv, Stream::Inherit, Stdio::piped(), &mut children)? {
+        let (terminal, job) = (self.terminal.as_ref(), job.first().map(Child::id));
+        let out = spawn(name, &argv, Stream::Inherit, Stdio::piped(), &mut children, terminal, job)?;
+        if let Some(mut out) = out {
             out.read_to_string(&mut text).map_err(|e| format!("{name}: {e}"))?;
         }
         for mut child in children {
-            self.status = child.wait().ok().and_then(|s| s.code()).unwrap_or(1);
+            self.status = wait(&mut child);
+        }
+        if self.status == INTERRUPTED && self.terminal.is_some() {
+            return Err(Failure::Interrupted);
         }
         Ok(Listing {
             items: parse_jsonl(&text)?,
@@ -440,6 +477,20 @@ impl Shell {
             from_session: false,
         })
     }
+}
+
+/// Exit status of a command that Ctrl-C ended (128 + SIGINT).
+const INTERRUPTED: i32 = 130;
+
+fn wait(child: &mut Child) -> i32 {
+    let Ok(status) = child.wait() else {
+        return 1;
+    };
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return 128 + signal;
+    }
+    status.code().unwrap_or(1)
 }
 
 fn print_text(text: &[u8]) {
@@ -453,6 +504,8 @@ fn spawn(
     input: Stream,
     stdout: Stdio,
     children: &mut Vec<Child>,
+    terminal: Option<&Terminal>,
+    job: Option<u32>,
 ) -> Result<Option<ChildStdout>, Failure> {
     let Some(program) = resolve_executable(name) else {
         return Err(Failure::Command(127, format!("{name}: command not found")));
@@ -474,6 +527,9 @@ fn spawn(
     }
     if text.is_some() {
         cmd.stdin(Stdio::piped());
+    }
+    if let Some(terminal) = terminal {
+        terminal.prepare(&mut cmd, job);
     }
     let mut child = match cmd.spawn() {
         Ok(child) => child,

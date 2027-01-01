@@ -22,6 +22,7 @@ fn run(src: &str) -> Result<Value, String> {
     sh.last = vec![entry("a", 10), entry("b", 2000), entry("c", 3000)];
     match sh.run(src) {
         Ok(()) => Ok(sh.vars.remove("r").unwrap_or(Value::Str(format!("status {}", sh.status)))),
+        Err(Stop::Interrupted) => Err("interrupted".into()),
         Err(Stop::Exit(code)) => Err(format!("exit {code}")),
         Err(Stop::Error { incomplete: true, .. }) => Err("incomplete".into()),
         Err(Stop::Error { line, msg, .. }) => Err(format!("{line}: {msg}")),

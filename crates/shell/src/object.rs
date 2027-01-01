@@ -32,6 +32,13 @@ fn line(e: &Envelope, style: Style) -> String {
             let note = if text("source") == "available" { " (available)" } else { "" };
             format!("{name} {}{note}", text("version"))
         }
+        ("process", Style::Table) => {
+            format!("{}\t{}\t{}\t{name}", text("pid"), text("state"), text("memory"))
+        }
+        // The same line as plain `ps`.
+        ("process", _) => {
+            format!("{:>7} {:<10} {:>10} {}", text("pid"), text("state"), text("memory"), text("command"))
+        }
         (_, Style::Name) => name,
         (_, Style::Long) => format!("{} {:>8} {name}", text("mode"), text("size")),
         (_, Style::Path) => text("path"),
