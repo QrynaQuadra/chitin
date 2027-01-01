@@ -12,7 +12,7 @@
 
 Chitin OS is a **Linux distribution**, not a throwaway experiment. The long-term goal is an installable system you can use daily: networking, users, services, packages, and eventually a **graphical environment** with applications and settings.
 
-The codebase today delivers **Phases 1–3 v1** — boot, minimal console, local **`molt`**, and static networking — as a **boot + basic skeleton**. **Phase 3.5** (in progress) adds console breadth, **object-oriented shell** (IR + `open`/`pick`), **`.chi` scripting**, and **`molt` v2** with an HTTPS package index. Long-term direction: **tough, lightweight, and understandable**, like biological chitin over the kernel.
+The codebase today delivers **Phases 1–3 v1** — boot, minimal console, local **`molt`**, and static networking — as a **boot + basic skeleton**. **Phase 3.5** (implemented, in review) adds console breadth, **object-oriented shell** (IR + `open`/`pick`), **`.chi` scripting**, and **`molt` v2** with an HTTPS package index. Long-term direction: **tough, lightweight, and understandable**, like biological chitin over the kernel.
 
 ### Core Principles
 
@@ -67,7 +67,7 @@ Long-term stack (distro + GUI):
 | `init`           | **Tested**  | Phase 1 + `switch_root` + boot `services.toml` |
 | `shell` + `tools`| **Tested**  | Phase 2 v1 (2026-12-13) |
 | `molt` + net     | **Signed off** | Phase 3 v1 milestone (2026-12-13); not wide-CLI beta |
-| **Phase 3.5**    | **In progress** | Tracks A/B: Tier-1 tools + object shell; `.chi` / `molt` v2 — `PLAN.md` |
+| **Phase 3.5**    | **In review** | Object shell, `.chi` scripts (`docs/chi.md`), `molt` v2 over HTTPS (`docs/molt.md`) |
 | initramfs + QEMU | **Tested**  | `build-all.sh`; user **e1000** + `netdev user` in `qemu-run.sh` |
 | GUI / desktop    | Planned     | Phase 4–5 (after Phase 3.5 review) |
 
@@ -81,9 +81,9 @@ chitin/
 │   ├── shell/         # Interactive shell
 │   ├── molt/          # Package manager
 │   ├── chitin-net/    # Static network setup
-│   └── tools/         # ls, cat, mkdir, rm, uname
+│   └── tools/         # ls, cat, cp, mv, rm, grep, find, …
 ├── etc/chitin/        # network.toml, services.toml (→ rootfs)
-├── docs/              # libc-budget.md, phase3-disk.md
+├── docs/              # chi.md, molt.md, libc-budget.md, phase3-disk.md
 ├── kernel/
 │   └── VERSION        # Pinned Linux 6.6 LTS patch
 └── scripts/           # musl build, initramfs, kernel, QEMU (WSL2)
@@ -91,7 +91,7 @@ chitin/
 
 See **`PLAN.md`** for the phase checklist through **Phase 3.5** (tracks A–D). Detailed architecture lives in maintainer-local gitignored **`SPEC.md`** (Envelope IR, `.chi` / `.kit`, `molt` v2).
 
-**Phase 3.5 north star:** `ls | filter size > 1024 | show` (interactive shell and future `.chi` scripts).
+**Phase 3.5 north star:** `ls | filter size > 1024 | show` (interactive shell and `.chi` scripts).
 
 ## Building
 
@@ -119,7 +119,11 @@ Smoke tests (WSL; each script should exit **0**):
 ```bash
 ./scripts/build-all.sh
 ./scripts/qemu-smoke-phase2.sh
-./scripts/qemu-smoke-phase3.sh   # molt + chitin-net at boot
+./scripts/qemu-smoke-phase3.sh         # molt + chitin-net at boot
+./scripts/qemu-smoke-phase35-shell.sh  # tools, object shell, .chi
+./scripts/qemu-smoke-phase35-molt.sh   # molt over HTTPS (needs openssl, python3)
+./scripts/qemu-smoke-phase35-disk.sh   # ext4 root disk
+./scripts/test-host.sh && ./scripts/test-molt.sh   # fast checks without QEMU
 ```
 
 Optional **ext4 root disk** (see `docs/phase3-disk.md`). On `/mnt/c/...` clones, loop mount may require root:
@@ -142,7 +146,7 @@ On **Windows**, use `cargo run -p shell` on the host for shell iteration; musl +
 ### Phase 1 — Boot foundation *(complete, tested)*
 
 - [x] Cargo workspace (`init`, `shell`, `molt`, `tools`)
-- [x] PID 1 `init` (mounts, SIGCHLD reap, `/bin/shell` supervisor)
+- [x] PID 1 `init` (mounts, zombie reaping, `/bin/shell` supervisor)
 - [x] initramfs + kernel build scripts; QEMU boot to `chitin>`
 
 ### Phase 2 — Console distro v1 *(complete, tested, approved 2026-12-13)*
@@ -160,9 +164,7 @@ Frozen baseline **boot + basic skeleton** — not a daily-driver / wide CLI.
 - [x] ext4 disk scripts + `switch_root` in `init` (manual `qemu-run-disk.sh`)
 - [x] **`libc` ~22%** of `/bin` bins — `docs/libc-budget.md` (`init`, `chitin-net` only)
 
-### Phase 3.5 — Console usability, object shell, scripting & molt v2 *(design 2026-12-13)*
-
-**Short name:** Phase 3.5. Implementation starts after maintainer **`approved — start Phase 3.5`**.
+### Phase 3.5 — Console usability, object shell, scripting & molt v2 *(implemented 2027-01-01, in review)*
 
 **Tracks** (see `PLAN.md` Definition of Done):
 
@@ -174,12 +176,12 @@ Frozen baseline **boot + basic skeleton** — not a daily-driver / wide CLI.
 
 **Deferred to Phase 3.6:** `fn` and **`.kit`** module import.
 
-- [ ] Track A — tools breadth + optional `--chitin` JSONL output
-- [ ] Track B — object shell + pipe semantics
-- [ ] Track C — Chitin Scripting MVP
-- [ ] Track D — remote packages + `molt` v2 CLI
+- [x] Track A — tools breadth + optional `--chitin` JSONL output
+- [x] Track B — object shell + pipe semantics
+- [x] Track C — Chitin Scripting MVP
+- [x] Track D — remote packages + `molt` v2 CLI
 
-**Constraints:** Rust-first; keep **`libc` binary score ~22%** (`init` + `chitin-net` only).
+**Constraints:** Rust-first; `libc` only in `init` + `chitin-net`.
 
 ### Phase 4 — Graphics foundation
 
@@ -194,7 +196,7 @@ Frozen baseline **boot + basic skeleton** — not a daily-driver / wide CLI.
 
 ## Contributing
 
-Chitin is in active development. **Phases 1–3 v1** are exercised via WSL2 `build-all.sh` and QEMU smoke scripts. **Phase 3.5** is specified in `PLAN.md` / local `SPEC.md`; code lands after the phase approval gate. **Phase 4+** follows Phase 3.5 review. Contributions welcome.
+Chitin is in active development. **Phases 1–3 v1** are exercised via WSL2 `build-all.sh` and QEMU smoke scripts. **Phase 3.5** is specified in `PLAN.md` / local `SPEC.md`; **Phase 4+** follows Phase 3.5 review. Contributions welcome.
 
 ## License
 

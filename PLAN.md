@@ -4,7 +4,7 @@ Executable checklist derived from `SPEC.md` (local). Work **stops at phase bound
 
 **Frozen baseline:** Phases **1–3 v1** = **boot + basic skeleton** (all signed off, 2026-12-13).
 
-**Approval:** Phase 1–3 as above · **`approved — start Phase 3.5`** (2026-12-13): **Track A ∥ B** in progress · **Phase 3.6** after 3.5 review.
+**Approval:** Phase 1–3 as above · **`approved — start Phase 3.5`** (2026-12-13): Tracks A–D **implemented** (2027-01-01), review pending · **Phase 3.6** after 3.5 review.
 
 **Legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 
@@ -145,7 +145,7 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 **Goal:** Console breadth, **object shell** (Envelope IR, data vs resource), **`.chi` scripts** (single shared language engine), **`molt` v2 + HTTPS VPS**.  
 **Layer order:** **A ∥ B** (parallel) → **C** → **D**. Gate: each track **Definition of Done** + phase review.
 
-**Constraints:** Rust-first; **`libc` binary score ~22%`** (`init` + `chitin-net` only); language engine stays **in monorepo** (no separate GitHub repo until post–3.6).
+**Constraints:** Rust-first; **`libc`** in `init` + `chitin-net` only (12.5% of `/bin`); language engine stays **in monorepo** (no separate GitHub repo until post–3.6).
 
 **MVP north star (locked):** `ls | filter size > 1024 | show` (shell + `.chi` Track C); `.chi` uses **embedded pipelines only**; **`.chi`/`.kit`** only (no `.chsh`).
 
@@ -156,9 +156,9 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 **Definition of Done**
 
 - [x] Listed **Tier-1** binaries build musl-static, ship in initramfs `/bin`, documented in SPEC.
-- [~] Each tool: English errors, stable exit codes; **`ls --chitin`** JSONL Envelope (others optional `--chitin` later).
+- [x] Each tool: English errors, stable exit codes; **`ls --chitin`** JSONL Envelope (others optional `--chitin` later).
 - [x] `scripts/build-userspace.sh` / `build-rootfs.sh` install new bins.
-- [ ] QEMU smoke extended or `docs/phase35-tools.md` checklist passes on WSL.
+- [x] `scripts/test-host.sh` and `scripts/qemu-smoke-phase35-shell.sh` cover the tools.
 
 **Tier-1 checklist (initial)**
 
@@ -174,13 +174,13 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 **Definition of Done**
 
 - [x] **Envelope IR** parser/serializer (JSONL); `kind` + `fields` + `children`; **data** pipe MVP (`ls --chitin`).
-- [x] **`$last`:** session last-listing (**1-based**); updated when shell runs **`ls`** (chitin mode).
-- [~] **Shell verbs:** `filter`, `show`, `open`, `pick` — **`focus`/`back`** deferred.
+- [x] **`$last`:** session last-listing (**1-based**); holds the listing last **printed**.
+- [x] **Shell verbs:** `filter`, `show`, `open`, `pick`, **`focus`/`back`** (directories).
 - [x] **`open`:** index from **`$last`** (e.g. `open 1`); path arg passthrough.
-- [~] **`pick`:** numeric indices — **`pick where`** deferred.
+- [x] **`pick`:** numeric indices and **`pick where`**.
 - [x] **Object `|` pipeline:** `ls | filter … | show` (north star).
 - [x] **`filter` / `show`** on IR streams (`size > N`, etc.).
-- [ ] `scripts/qemu-smoke-phase35-shell.sh` — exit 0 on maintainer WSL/QEMU.
+- [x] `scripts/qemu-smoke-phase35-shell.sh` — exit 0 in WSL/QEMU (2027-01-01).
 
 ---
 
@@ -188,13 +188,13 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 
 **Definition of Done**
 
-- [ ] **Shared language engine** (lexer/parser/runtime) — same codebase will serve `.kit` in 3.6; lives in **monorepo**.
-- [ ] **`.chi`** scripts: shebang `#!/bin/chitin-sh`; driver **`/bin/chitin-sh`**.
-- [ ] MVP syntax: **`{ }`**, **`let`**, **`if`**, **`while`**, **`for`**, **`|`** (object + text); **object filtering** in scripts.
-- [ ] **Variable rules:** expression vs command/string (`$` / `${}`) per SPEC §10.5.1.
-- [ ] Core types + **`chitin:`** error model documented in smoke/README.
-- [ ] **No** `fn`, **no** `import`, **no** `.kit` execution — **Phase 3.6**.
-- [ ] Sample `examples/hello.chi`; smoke: `chitin-sh examples/hello.chi` exit 0 in QEMU.
+- [x] **Shared language engine** (lexer/parser/runtime) — same codebase will serve `.kit` in 3.6; lives in **monorepo**.
+- [x] **`.chi`** scripts: shebang `#!/bin/chitin-sh`; driver **`/bin/chitin-sh`**.
+- [x] MVP syntax: **`{ }`**, **`let`**, **`if`**, **`while`**, **`for`**, **`|`** (object + text); **object filtering** in scripts.
+- [x] **Variable rules:** expression vs command/string (`$` / `${}`) per SPEC §10.5.1.
+- [x] Core types + **`chitin:`** error model documented in `docs/chi.md`.
+- [x] **No** `fn`, **no** `import`, **no** `.kit` execution — **Phase 3.6**.
+- [x] Sample `examples/hello.chi`; smoke: `chitin-sh examples/hello.chi` exit 0 in QEMU.
 
 ---
 
@@ -202,13 +202,22 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 
 **Definition of Done**
 
-- [ ] **CLI (official):** `install`, `remove`, `list`, `upgrade`, `sync`, `inspect`. **`shed`** = first-class alias for `remove`. **`add`** retained as **v1 compatibility alias** for `install`.
-- [ ] **`molt install -a <pkg>`** (or `--auto`): non-interactive install of **default / latest stable** from index.
-- [ ] **`molt install <pkg>`** (no `-a`): **TUI** version/snapshot picker (`<< {pkg} >>` header); **`crossterm`**, no new `libc` in `/bin`.
-- [ ] **VPS MVP:** static **HTTPS** `index.json` (+ per-package version metadata) and **`.molt`** artifact URLs; config **`/etc/chitin/molt.toml`** + env for base URL.
-- [ ] Local cache dir documented (e.g. under `/var/lib/molt/` or `~/.cache`).
-- [ ] Registry records `source = local|remote` and chosen version/channel.
-- [ ] QEMU smoke: `molt sync` (or mock static server), `molt install -a` / interactive path documented.
+- [x] **CLI (official):** `install`, `remove`, `list`, `upgrade`, `sync`, `inspect`. **`shed`** = first-class alias for `remove`. **`add`** retained as **v1 compatibility alias** for `install`.
+- [x] **`molt install -a <pkg>`** (or `--auto`): non-interactive install of **default / latest stable** from index.
+- [x] **`molt install <pkg>`** (no `-a`): **TUI** version/snapshot picker (`<< {pkg} >>` header); **`crossterm`**, no new `libc` in `/bin`.
+- [x] **VPS MVP:** static **HTTPS** `index.json` (+ per-package version metadata) and **`.molt`** artifact URLs; config **`/etc/chitin/molt.toml`** + env for base URL.
+- [x] Local cache in `/var/lib/molt/cache/`, documented in `docs/molt.md`.
+- [x] Registry records `source = local|remote` and chosen version/channel.
+- [x] QEMU smoke `scripts/qemu-smoke-phase35-molt.sh`: `sync`, version picker, `upgrade`, `install -a` against a local HTTPS server.
+
+### Phase 3 fixes made in 3.5 (2027-01-01)
+
+- [x] `init`: no SIGCHLD handler; one `waitpid` loop supervises and reaps (exit codes could get lost).
+- [x] `init`: stays on the initramfs when the root disk cannot be mounted.
+- [x] `chitin-net`: address byte order, netmask and default route.
+- [x] `molt`: keeps exec bits and symlinks, `remove` deletes files, unsafe paths refused, installs survive a power cut.
+
+**Known limits:** `mv` does not cross file systems; no Ctrl-C job control; no shutdown command; `rustls-rustcrypto` is a pre-release; `molt` was not tested against a public HTTPS server.
 
 **Phase 3.5 review gate:** Tracks A–D DoD met (or deferred items listed); maintainer sign-off; **`libc` budget** in `docs/libc-budget.md`.
 
@@ -266,15 +275,14 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 | `init` | Phase 1 complete |
 | `shell` + `tools` | **Phase 2 v1** complete (QEMU smoke) |
 | `molt` + `chitin-net` | **Phase 3 v1 signed off** |
-| **Phase 3.5** | **Track A ∥ B** in progress (north star shell path) |
+| **Phase 3.5** | Tracks A–D implemented, smokes pass; waiting for maintainer review |
 | **Phase 3.6** | **Design recorded** — after 3.5 gate |
 | Scripts / kernel | New smoke scripts as tracks land |
-| `libc` binary score | **~22%** through 3.5–3.6 language/molt path |
+| `libc` binary score | **12.5%** (2 of 16) |
 
 ---
 
 ## Active sprint (design updated — implementation gated)
 
-1. **Track A ∥ B** — finish smoke, `focus`, `pick where` as needed → **Track C** (`.chi` + north star in scripts)
-2. **D** → Phase 3.5 review → **`approved — start Phase 3.6`**
-3. Phase 4+ after Phase 3.6 review + **`approved — start Phase 4`**
+1. Maintainer reviews Phase 3.5 → **`approved — start Phase 3.6`**
+2. Phase 4+ after Phase 3.6 review + **`approved — start Phase 4`**
