@@ -13,10 +13,13 @@ Object shell:
   filter <expr>   Keep matching objects, e.g. size > 10KB and name != \"x\"
   show            Print name, size and path
   open <n|path>   Print paths from the last listing: open 2, open 2-4, open 2,5
+  ps | filter name == \"x\" | kill   Stop processes
   pick <n…>       Select objects for later verbs; also: pick where <expr>
 
 Scripts (.chi): let x = ls /bin | filter size > 1MB
   if (cond) { } else { }   while (cond) { }   for x in list { }
+
+Keys: arrows, Home/End, Ctrl-A/E/U/K/W/L; Up/Down history; Ctrl-C stops a command.
 
 External commands run from PATH (/bin). Pipes and < > >> redirection supported.
 ";

@@ -2,33 +2,6 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
-/// True when `to` is `from`, or lies inside it: copying would destroy data or never end.
-fn overlaps(from: &Path, to: &Path) -> bool {
-    let Ok(from) = fs::canonicalize(from) else {
-        return false;
-    };
-    // `to` may not exist yet; its nearest existing parent decides.
-    let mut base = to.to_path_buf();
-    let to = loop {
-        if let Ok(p) = fs::canonicalize(if base.as_os_str().is_empty() { Path::new(".") } else { &base }) {
-            break p;
-        }
-        if !base.pop() {
-            return false;
-        }
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if let (Ok(a), Ok(b)) = (fs::metadata(&from), fs::metadata(&to)) {
-            if a.is_file() && (a.dev(), a.ino()) == (b.dev(), b.ino()) {
-                return true;
-            }
-        }
-    }
-    to.starts_with(&from)
-}
-
 fn copy_recursive(from: &Path, to: &Path) -> Result<(), String> {
     let meta = fs::metadata(from).map_err(|e| format!("{}: {e}", from.display()))?;
     if meta.is_dir() {
@@ -87,7 +60,7 @@ fn main() {
                 continue;
             }
         };
-        if overlaps(from, &to) {
+        if tools::overlaps(from, &to) {
             let _ = tools::err("cp", &format!("{}: cannot copy onto or into itself", from.display()));
             code = 1;
             continue;

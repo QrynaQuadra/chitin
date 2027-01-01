@@ -4,7 +4,7 @@ Executable checklist derived from `SPEC.md` (local). Work **stops at phase bound
 
 **Frozen baseline:** Phases **1–3 v1** = **boot + basic skeleton** (all signed off, 2026-12-13).
 
-**Approval:** Phase 1–3 as above · **`approved — start Phase 3.5`** (2026-12-13): Tracks A–D **implemented** (2027-01-01), review pending · **Phase 3.6** after 3.5 review.
+**Approval:** Phase 1–3 as above · **`approved — start Phase 3.5`** (2026-12-13): merged (2027-01-01) · **Phase 3.5.1** implemented, review pending · **Phase 3.6** after that review.
 
 **Legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 
@@ -217,9 +217,27 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 - [x] `chitin-net`: address byte order, netmask and default route.
 - [x] `molt`: keeps exec bits and symlinks, `remove` deletes files, unsafe paths refused, installs survive a power cut.
 
-**Known limits:** `mv` does not cross file systems; no Ctrl-C job control; no shutdown command; `rustls-rustcrypto` is a pre-release; `molt` was not tested against a public HTTPS server.
+**Known limits:** `rustls-rustcrypto` is a pre-release; `molt` was not tested against a public HTTPS server.
 
 **Phase 3.5 review gate:** Tracks A–D DoD met (or deferred items listed); maintainer sign-off; **`libc` budget** in `docs/libc-budget.md`.
+
+---
+
+## Phase 3.5.1 — Usability
+
+**Approved** by the maintainer on 2027-01-01, between 3.5 and 3.6.  
+**Goal:** the console can stop a program, list processes and switch off safely.
+
+**Definition of Done**
+
+- [x] **`poweroff` / `reboot`:** init stops programs (SIGTERM, then SIGKILL after 3 s), syncs, makes the root read-only.
+- [x] **Ctrl-C** ends the running pipeline, script or loop; the shell stays. Uses process groups through **`rustix`**.
+- [x] **`ps`** makes `process` objects; **`kill`** takes pids, signals, or objects: `ps | filter name == "x" | kill`.
+- [x] **Line editing and history** (`~/.chitin_history`, last 1000 lines loaded).
+- [x] **`mv`** across file systems: copy, sync, rename, then delete the source.
+- [x] Tests: `scripts/test-tty.py` (part of `test-host.sh`) and `scripts/qemu-smoke-phase351.sh`.
+
+**Out of scope:** Tab completion, background jobs (`&`, `fg`, Ctrl-Z), text editor, DHCP.
 
 ---
 
@@ -275,14 +293,15 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 | `init` | Phase 1 complete |
 | `shell` + `tools` | **Phase 2 v1** complete (QEMU smoke) |
 | `molt` + `chitin-net` | **Phase 3 v1 signed off** |
-| **Phase 3.5** | Tracks A–D implemented, smokes pass; waiting for maintainer review |
+| **Phase 3.5** | Merged (PR #1) |
+| **Phase 3.5.1** | Implemented, smokes pass; waiting for maintainer review |
 | **Phase 3.6** | **Design recorded** — after 3.5 gate |
 | Scripts / kernel | New smoke scripts as tracks land |
-| `libc` binary score | **12.5%** (2 of 16) |
+| `libc` binary score | **10%** (2 of 20) |
 
 ---
 
 ## Active sprint (design updated — implementation gated)
 
-1. Maintainer reviews Phase 3.5 → **`approved — start Phase 3.6`**
+1. Maintainer reviews Phase 3.5.1 → **`approved — start Phase 3.6`**
 2. Phase 4+ after Phase 3.6 review + **`approved — start Phase 4`**

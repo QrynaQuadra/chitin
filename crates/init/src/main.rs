@@ -1,9 +1,10 @@
 mod services;
+mod shutdown;
 mod switch_root;
 
 use std::ffi::CString;
 use std::fs;
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus};
 use std::thread;
 use std::time::Duration;
@@ -24,6 +25,34 @@ fn supervise(child: Child) -> std::io::Result<ExitStatus> {
             }
         }
     }
+}
+
+/// Start and supervise a program. init blocks its shutdown signals, and a child would
+/// inherit that and never see SIGTERM.
+fn run(cmd: &mut Command) -> std::io::Result<ExitStatus> {
+    unsafe {
+        cmd.pre_exec(|| {
+            let mut none: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut none);
+            libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
+            Ok(())
+        });
+    }
+    cmd.spawn().and_then(supervise)
+}
+
+/// The shell leads its own session with the console as controlling terminal; Ctrl-C needs that.
+fn run_shell() -> std::io::Result<ExitStatus> {
+    let mut cmd = Command::new("/bin/shell");
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            // 1: take the console even if a dead session still holds it.
+            libc::ioctl(0, libc::TIOCSCTTY as _, 1);
+            Ok(())
+        });
+    }
+    run(&mut cmd)
 }
 
 fn mount_fs(source: &str, target: &str, fstype: &str) -> bool {
@@ -62,6 +91,7 @@ fn main() {
 
     switch_root::maybe_switch_root(mount_fs);
 
+    shutdown::watch();
     services::run_boot_services();
 
     std::env::set_var("PATH", "/bin");
@@ -71,8 +101,9 @@ fn main() {
     loop {
         println!("[ INFO ] Starting the shell...");
 
-        match Command::new("/bin/shell").spawn().and_then(supervise) {
+        match run_shell() {
             Ok(status) => {
+                shutdown::hold_if_stopping();
                 println!("[ INFO ] Shell terminated ({status}). Restarting...");
             }
             Err(e) => {

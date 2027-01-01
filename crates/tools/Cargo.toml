@@ -3,7 +3,8 @@ name = "tools"
 version = "0.1.0"
 edition = "2021"
 
-[dependencies]
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
 
 [[bin]]
 name = "ls"
@@ -52,3 +53,19 @@ path = "src/bin/tail.rs"
 [[bin]]
 name = "find"
 path = "src/bin/find.rs"
+
+[[bin]]
+name = "ps"
+path = "src/bin/ps.rs"
+
+[[bin]]
+name = "kill"
+path = "src/bin/kill.rs"
+
+[[bin]]
+name = "poweroff"
+path = "src/bin/poweroff.rs"
+
+[[bin]]
+name = "reboot"
+path = "src/bin/reboot.rs"
