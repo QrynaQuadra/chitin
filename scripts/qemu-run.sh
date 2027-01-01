@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 KERNEL="$BUILD_DIR/vmlinuz"
-INITRD="$BUILD_DIR/initramfs.cpio.gz"
+INITRD="${INITRD:-$BUILD_DIR/initramfs.cpio.gz}"
 
 for f in "$KERNEL" "$INITRD"; do
   if [[ ! -f "$f" ]]; then

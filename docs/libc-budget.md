@@ -14,7 +14,8 @@ Update at each **phase review gate**.
 | Phase | `/bin` count | `libc` crates → bins | **%** | Notes |
 |-------|--------------|----------------------|-------|--------|
 | 2 v1 | 8 | `init` + `tools` (5) | 75% | |
-| 3 complete | 9 | `init`, `chitin-net` | **22%** | `tools`/`shell`/`molt` = `std` only |
+| 3 complete | 9 | `init`, `chitin-net` | 22% | `tools`/`shell`/`molt` = `std` only |
+| 3.5 | 16 | `init`, `chitin-net` | **12.5%** | `sh` and `chitin-sh` are links to `shell` |
 
 **Rules:** new tools default **`std` only**; justify new `libc` in this file before merge.
 
@@ -24,6 +25,8 @@ Update at each **phase review gate**.
 |-------|---------|------|
 | `init` | Yes | mount, signals, `chroot`/`exec` for switch_root |
 | `chitin-net` | Yes | `SIOCSIF*` ioctls |
-| `shell`, `molt`, `tools` | No | `std` / pure Rust deps (`tar`, `flate2`) |
+| `shell`, `molt`, `tools` | No | `std` / pure Rust deps (`molt`: `tar`, `flate2`, `serde_json`, `crossterm`, `ureq`, `rustls` with RustCrypto) |
+
+The score counts direct dependencies. `molt` still has the `libc` crate (bindings only) in its tree through `tar`, `mio` and `getrandom`, but no C source is compiled: `cc`, `ring` and `aws-lc` must not appear in `cargo tree -p molt`.
 
 Kernel and host build scripts are out of scope.

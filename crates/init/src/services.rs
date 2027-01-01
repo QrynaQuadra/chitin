@@ -41,7 +41,7 @@ fn run_command(parts: &[String]) {
         return;
     }
     println!("[ INFO ] Service: {}", parts.join(" "));
-    match Command::new(&parts[0]).args(&parts[1..]).status() {
+    match Command::new(&parts[0]).args(&parts[1..]).spawn().and_then(crate::supervise) {
         Ok(s) if s.success() => println!("[ OK ] Service finished"),
         Ok(s) => eprintln!("[ WARN ] Service exit: {s}"),
         Err(e) => eprintln!("[ WARN ] Service failed: {e}"),

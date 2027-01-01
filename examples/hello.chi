@@ -1,0 +1,32 @@
+#!/bin/chitin-sh
+# Chitin Script tour: run with `chitin-sh hello.chi` or make it executable.
+
+let name = "Chitin"
+echo "hello from $name"
+
+# Embedded pipeline: `big` is a list of objects, not text.
+let big = ls /bin | filter size > 1KB
+let count = 0
+let total = 0
+for f in big {
+    let count = count + 1
+    let total = total + f.size
+}
+if (count > 0) {
+    echo "files over 1KB: $count, first: ${big[1].name}"
+} else {
+    echo "no files over 1KB"
+}
+
+let i = 3
+while (i > 0) {
+    echo "countdown $i"
+    let i = i - 1
+}
+
+# A command is a condition too: true when it succeeds.
+if (ls /bin | filter name == "shell") {
+    echo "shell found"
+}
+
+$big | filter name == "shell" | show

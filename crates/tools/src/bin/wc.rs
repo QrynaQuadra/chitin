@@ -1,6 +1,6 @@
 use std::env;
 use std::fs::File;
-use std::io::{self, BufRead, Read};
+use std::io::{self, Read};
 
 struct Counts {
     lines: u64,
@@ -121,5 +121,5 @@ fn print_counts(c: &Counts, lines: bool, words: bool, bytes: bool, label: Option
         }
         out.push_str(name);
     }
-    println!("{out}");
+    tools::print_line(out);
 }

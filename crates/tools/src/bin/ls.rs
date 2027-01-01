@@ -42,38 +42,46 @@ fn entry_size(meta: &fs::Metadata) -> u64 {
     }
 }
 
-fn emit_chitin_entry(path: &std::path::Path, name: &str) {
-    let meta = match fs::metadata(path) {
+/// Follow the link, or describe the link itself when its target is missing.
+fn entry_meta(path: &std::path::Path) -> io::Result<fs::Metadata> {
+    fs::metadata(path).or_else(|_| fs::symlink_metadata(path))
+}
+
+fn emit_chitin_entry(path: &std::path::Path, name: &str) -> bool {
+    let meta = match entry_meta(path) {
         Ok(m) => m,
         Err(e) => {
             let _ = tools::err_path("ls", path, e);
-            return;
+            return false;
         }
     };
     let size = entry_size(&meta);
-    let full = path.to_string_lossy();
-    let line = tools::ir::dir_entry_line(name, &full, size);
+    // Absolute, so the entry stays valid after `cd`.
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let line = tools::ir::dir_entry_line(name, &full.to_string_lossy(), size, &mode_string(&meta));
     let _ = writeln!(io::stdout(), "{line}");
+    true
 }
 
-fn list_long(path: &std::path::Path, name: &str) {
-    let meta = match fs::metadata(path) {
+fn list_long(path: &std::path::Path, name: &str) -> bool {
+    let meta = match entry_meta(path) {
         Ok(m) => m,
         Err(e) => {
             let _ = tools::err_path("ls", path, e);
-            return;
+            return false;
         }
     };
     let size = entry_size(&meta);
-    println!("{} {:>8} {}", mode_string(&meta), size, name);
+    let _ = writeln!(io::stdout(), "{} {:>8} {}", mode_string(&meta), size, name);
+    true
 }
 
-fn list_dir(dir: &std::path::Path, show_all: bool, long: bool, chitin: bool) {
+fn list_dir(dir: &std::path::Path, show_all: bool, long: bool, chitin: bool) -> bool {
     let read = match fs::read_dir(dir) {
         Ok(r) => r,
         Err(e) => {
             let _ = tools::err_path("ls", dir, e);
-            return;
+            return false;
         }
     };
     let mut names: Vec<String> = read
@@ -82,16 +90,18 @@ fn list_dir(dir: &std::path::Path, show_all: bool, long: bool, chitin: bool) {
         .filter(|n| show_all || !n.starts_with('.'))
         .collect();
     names.sort();
+    let mut ok = true;
     for name in names {
         let path = dir.join(&name);
         if chitin {
-            emit_chitin_entry(&path, &name);
+            ok &= emit_chitin_entry(&path, &name);
         } else if long {
-            list_long(&path, &name);
+            ok &= list_long(&path, &name);
         } else {
-            println!("{name}");
+            let _ = writeln!(io::stdout(), "{name}");
         }
     }
+    ok
 }
 
 fn main() {
@@ -128,18 +138,21 @@ fn main() {
                 continue;
             }
         };
-        if meta.is_dir() {
-            list_dir(path, show_all, long && !chitin, chitin);
+        let ok = if meta.is_dir() {
+            list_dir(path, show_all, long && !chitin, chitin)
         } else if chitin {
             let name = path
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy();
-            emit_chitin_entry(path, &name);
+            emit_chitin_entry(path, &name)
         } else if long {
-            list_long(path, path.file_name().unwrap_or_default().to_string_lossy().as_ref());
+            list_long(path, path.file_name().unwrap_or_default().to_string_lossy().as_ref())
         } else {
-            let _ = writeln!(io::stdout(), "{}", path.display());
+            writeln!(io::stdout(), "{}", path.display()).is_ok()
+        };
+        if !ok {
+            exit_code = 1;
         }
     }
     std::process::exit(exit_code);

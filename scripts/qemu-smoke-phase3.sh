@@ -1,53 +1,31 @@
 #!/usr/bin/env bash
+# Phase 3: network at boot and local packages (WSL).
 set -euo pipefail
-DIR="$(dirname "$0")"
-source "$DIR/common.sh"
+source "$(dirname "$0")/common.sh"
+source "$ROOT/scripts/smoke-lib.sh"
 
-for f in "$BUILD_DIR/vmlinuz" "$BUILD_DIR/initramfs.cpio.gz"; do
-  [[ -f "$f" ]] || {
-    echo "[chitin] Missing $f" >&2
-    exit 1
-  }
-done
+smoke_start qemu-run.sh
+cmd 'molt list'
+cmd 'molt add /var/lib/molt/example-hello.molt'
+cmd 'molt list'
+cmd 'cat /etc/chitin/snippets/hello.txt'
+cmd 'hello'
+cmd 'molt shed hello'
+cmd 'hello'
+# The kernel's own view: address and gateway are little-endian hex on x86.
+cmd 'cat /proc/net/route'
+cmd 'cat /proc/net/fib_trie | grep 10.0.2'
+smoke_stop
 
-CMDS=(
-  'molt list'
-  'molt add /var/lib/molt/example-hello.molt'
-  'molt list'
-  'cat /etc/chitin/snippets/hello.txt'
-  'molt help'
-  'exit'
-)
-
-LOG="$(mktemp)"
-trap 'rm -f "$LOG"' EXIT
-
-(
-  sleep 22
-  for cmd in "${CMDS[@]}"; do
-    printf '%s\n' "$cmd"
-    sleep 3
-  done
-) | timeout 150 "$DIR/qemu-run.sh" >"$LOG" 2>&1 || true
-
-echo "=== Phase 3 smoke (tail) ==="
-tail -45 "$LOG"
-
-FAIL=0
-if grep -Eq '\[ OK \].* eth0 up' "$LOG"; then
-  echo "[ OK ] eth0 configured"
-else
-  echo "[FAIL] eth0 not configured"
-  FAIL=1
-fi
-
-for needle in 'installed-by=molt-example' 'hello 0.1.0' 'molt help' '\[ OK \].* up 127'; do
-  if grep -Eq "$needle" "$LOG"; then
-    echo "[ OK ] matched: $needle"
-  else
-    echo "[FAIL] missing: $needle"
-    FAIL=1
-  fi
-done
-
-exit "$FAIL"
+expect '\[ OK \] eth0 up 10\.0\.2\.15'
+expect '\[ OK \] default route via 10\.0\.2\.2'
+expect 'molt: installed hello 0\.1\.0'
+expect 'hello 0\.1\.0'
+expect 'installed-by=molt-example'
+expect 'hello package 0\.1\.0'
+expect 'molt: removed hello 0\.1\.0'
+expect 'chitin: hello: command not found'
+expect $'eth0\t00000000\t0202000A\t.*'
+expect $'eth0\t0002000A\t00000000\t.*\t00FFFFFF\t.*'
+expect '.*10\.0\.2\.15'
+smoke_end

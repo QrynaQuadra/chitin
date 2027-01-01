@@ -2,17 +2,22 @@ use std::env;
 use std::fs::File;
 use std::io::{self, BufRead};
 
-fn grep_lines(needle: &str, lines: impl Iterator<Item = io::Result<String>>, invert: bool) -> u64 {
+fn grep_lines(needle: &str, lines: impl Iterator<Item = io::Result<String>>, invert: bool) -> io::Result<u64> {
     let mut matches = 0u64;
     for line in lines {
-        let Ok(line) = line else { continue };
+        let line = match line {
+            Ok(line) => line,
+            // Binary data: skip the line. Any other error would repeat forever.
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => continue,
+            Err(e) => return Err(e),
+        };
         let hit = line.contains(needle);
         if hit != invert {
-            println!("{line}");
+            tools::print_line(line);
             matches += 1;
         }
     }
-    matches
+    Ok(matches)
 }
 
 fn main() {
@@ -39,27 +44,28 @@ fn main() {
     }
     let pattern = &rest[0];
     let files = &rest[1..];
-    let mut code = 1;
+    let mut found = false;
+    let mut failed = false;
     if files.is_empty() {
-        let m = grep_lines(pattern, io::stdin().lock().lines(), invert);
-        if m > 0 {
-            code = 0;
+        match grep_lines(pattern, io::stdin().lock().lines(), invert) {
+            Ok(m) => found = m > 0,
+            Err(e) => {
+                let _ = tools::err("grep", &e.to_string());
+                failed = true;
+            }
         }
     } else {
         for path in files {
-            let f = match File::open(path) {
-                Ok(f) => f,
+            let result = File::open(path)
+                .and_then(|f| grep_lines(pattern, io::BufReader::new(f).lines(), invert));
+            match result {
+                Ok(m) => found |= m > 0,
                 Err(e) => {
                     let _ = tools::err_path("grep", path.as_ref(), e);
-                    code = 2;
-                    continue;
+                    failed = true;
                 }
-            };
-            let m = grep_lines(pattern, io::BufReader::new(f).lines(), invert);
-            if m > 0 {
-                code = 0;
             }
         }
     }
-    std::process::exit(code);
+    std::process::exit(if failed { 2 } else { i32::from(!found) });
 }

@@ -7,7 +7,9 @@ fn main() {
     let mut stdout = io::stdout();
     if paths.is_empty() {
         if let Err(e) = io::copy(&mut io::stdin(), &mut stdout) {
-            let _ = tools::err("cat", &e.to_string());
+            if e.kind() != io::ErrorKind::BrokenPipe {
+                let _ = tools::err("cat", &e.to_string());
+            }
             std::process::exit(1);
         }
         let _ = stdout.flush();
@@ -25,6 +27,9 @@ fn main() {
             }
         };
         if let Err(e) = io::copy(&mut file, &mut stdout) {
+            if e.kind() == io::ErrorKind::BrokenPipe {
+                std::process::exit(1);
+            }
             let _ = tools::err_path("cat", path, e);
             exit_code = 1;
         }

@@ -3,35 +3,30 @@ mod switch_root;
 
 use std::ffi::CString;
 use std::fs;
-use std::process::Command;
+use std::os::unix::process::ExitStatusExt;
+use std::process::{Child, Command, ExitStatus};
 use std::thread;
 use std::time::Duration;
 
-extern "C" fn on_sigchld(_: libc::c_int) {
-    reap_zombies();
-}
-
-fn install_sigchld_handler() {
-    unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = on_sigchld as *const () as usize;
-        sa.sa_flags = libc::SA_RESTART | libc::SA_NOCLDSTOP;
-        libc::sigemptyset(&mut sa.sa_mask);
-        libc::sigaction(libc::SIGCHLD, &sa, std::ptr::null_mut());
-    }
-}
-
-fn reap_zombies() {
+/// Wait for `child` while reaping every orphan PID 1 inherits. There is no SIGCHLD
+/// handler: it raced with the wait and could take the child's status first.
+fn supervise(child: Child) -> std::io::Result<ExitStatus> {
     loop {
         let mut status: libc::c_int = 0;
-        let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-        if pid <= 0 {
-            break;
+        let pid = unsafe { libc::waitpid(-1, &mut status, 0) };
+        if pid == child.id() as libc::pid_t {
+            return Ok(ExitStatus::from_raw(status));
+        }
+        if pid < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(e);
+            }
         }
     }
 }
 
-fn mount_fs(source: &str, target: &str, fstype: &str) {
+fn mount_fs(source: &str, target: &str, fstype: &str) -> bool {
     let _ = fs::create_dir_all(target);
     let c_source = CString::new(source).unwrap();
     let c_target = CString::new(target).unwrap();
@@ -53,14 +48,13 @@ fn mount_fs(source: &str, target: &str, fstype: &str) {
         let err = std::io::Error::last_os_error();
         eprintln!("[ WARN ] Failed to mount {}: {}", target, err);
     }
+    res == 0
 }
 
 fn main() {
     println!("\n====================================");
     println!("              Chitin OS                 ");
     println!("====================================\n");
-
-    install_sigchld_handler();
 
     mount_fs("proc", "/proc", "proc");
     mount_fs("sysfs", "/sys", "sysfs");
@@ -77,9 +71,8 @@ fn main() {
     loop {
         println!("[ INFO ] Starting the shell...");
 
-        match Command::new("/bin/shell").status() {
+        match Command::new("/bin/shell").spawn().and_then(supervise) {
             Ok(status) => {
-                reap_zombies();
                 println!("[ INFO ] Shell terminated ({status}). Restarting...");
             }
             Err(e) => {
@@ -87,6 +80,23 @@ fn main() {
                 eprintln!("[ INFO ] Will be retried in 3 seconds...");
                 thread::sleep(Duration::from_secs(3));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The old SIGCHLD handler lost about 1 in 200 exit codes here.
+    #[test]
+    fn supervise_keeps_exit_codes_and_reaps_orphans() {
+        unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) };
+        for i in 0..1000 {
+            let code = i % 200;
+            let script = format!("(exit 7) & (sleep 0 &) ; exit {code}");
+            let child = Command::new("/bin/sh").args(["-c", &script]).spawn().unwrap();
+            assert_eq!(supervise(child).unwrap().code(), Some(code));
         }
     }
 }

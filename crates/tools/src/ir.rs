@@ -17,11 +17,12 @@ pub fn escape_json(s: &str) -> String {
     out
 }
 
-pub fn dir_entry_line(name: &str, path: &str, size: u64) -> String {
+pub fn dir_entry_line(name: &str, path: &str, size: u64, mode: &str) -> String {
     format!(
-        r#"{{"kind":"dir-entry","fields":{{"name":"{}","path":"{}","size":{}}},"children":[]}}"#,
+        r#"{{"kind":"dir-entry","fields":{{"name":"{}","path":"{}","size":{},"mode":"{}"}},"children":[]}}"#,
         escape_json(name),
         escape_json(path),
-        size
+        size,
+        mode
     )
 }

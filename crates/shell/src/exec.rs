@@ -1,410 +1,514 @@
+use std::collections::HashMap;
+use std::env;
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{self, Child, ChildStdout, Stdio};
+use std::thread;
 
-use crate::builtins::{run_builtin, BuiltinResult};
-use crate::object::{
-    filter_objects, ingest_chitin_stdout, is_object_builtin, pipeline_needs_object_mode,
-    render_listing_text, show_objects,
-};
-use crate::parse::{CommandLine, Redirects};
-use crate::session;
+use crate::builtins;
+use crate::ir::{parse_jsonl, Envelope};
+use crate::object::{by_index, from_path, render, Style};
+use crate::parse::{self, Command, Part, Pipeline, Source, Stmt, StmtKind};
+use crate::value::Value;
 
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-
-fn is_shell_builtin(name: &str) -> bool {
-    matches!(
-        name,
-        "help" | "echo" | "clear" | "cd" | "pwd" | "exit" | "quit" | "filter" | "show" | "open" | "pick"
-    )
+#[derive(Default)]
+pub struct Shell {
+    /// One flat scope: `let` inside a block updates the same variable.
+    pub vars: HashMap<String, Value>,
+    /// `$last`: the objects printed most recently, so `open 2` means the second line on screen.
+    pub last: Vec<Envelope>,
+    picked: Option<Vec<Envelope>>,
+    focus: Vec<PathBuf>,
+    pub status: i32,
 }
 
-fn is_listing_binary(name: &str) -> bool {
-    name == "ls"
+#[derive(Debug)]
+pub enum Stop {
+    Exit(i32),
+    /// Script error: line (and column for parse errors) plus message.
+    Error { line: usize, col: Option<usize>, msg: String, incomplete: bool },
+}
+
+struct Listing {
+    items: Vec<Envelope>,
+    style: Style,
+    /// Taken from `$last` or the selection; printing it must not replace them.
+    from_session: bool,
+}
+
+/// What flows between two pipeline stages.
+enum Stream {
+    Inherit,
+    File(File),
+    Pipe(ChildStdout),
+    Text(Vec<u8>),
+    Objects(Listing),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Print,
+    /// `let x = …` and `for x in …`: keep the result, print nothing.
+    Capture,
+    /// `if (…)`: objects are only tested, command output is printed.
+    Test,
+}
+
+enum Failure {
+    /// The command failed: report it, set the exit status, go on.
+    Command(i32, String),
+    /// The script itself is wrong: stop it.
+    Fatal(String),
+    Exit(i32),
+}
+
+impl From<String> for Failure {
+    fn from(msg: String) -> Self {
+        Failure::Fatal(msg)
+    }
+}
+
+fn failed<T>(msg: impl Into<String>) -> Result<T, Failure> {
+    Err(Failure::Command(1, msg.into()))
+}
+
+impl Shell {
+    pub fn run(&mut self, src: &str) -> Result<(), Stop> {
+        let mut names = self.vars.keys().cloned().collect();
+        let program = parse::parse(src, &mut names).map_err(|e| Stop::Error {
+            line: e.line,
+            col: Some(e.col),
+            msg: e.msg,
+            incomplete: e.incomplete,
+        })?;
+        self.block(&program)
+    }
+
+    fn block(&mut self, stmts: &[Stmt]) -> Result<(), Stop> {
+        stmts.iter().try_for_each(|stmt| self.stmt(stmt))
+    }
+
+    fn stmt(&mut self, stmt: &Stmt) -> Result<(), Stop> {
+        let stop = |f: Failure| match f {
+            Failure::Exit(code) => Stop::Exit(code),
+            Failure::Command(_, msg) | Failure::Fatal(msg) => {
+                Stop::Error { line: stmt.line, col: None, msg, incomplete: false }
+            }
+        };
+        match &stmt.kind {
+            StmtKind::Pipe(p) => {
+                self.pipeline(p, Mode::Print).map_err(stop)?;
+            }
+            StmtKind::Let(name, source) => {
+                let value = self.source(source).map_err(stop)?;
+                self.vars.insert(name.clone(), value);
+            }
+            StmtKind::If(cond, then, otherwise) => {
+                let hit = self.test(cond).map_err(stop)?;
+                self.block(if hit { then } else { otherwise })?;
+            }
+            StmtKind::While(cond, body) => {
+                while self.test(cond).map_err(stop)? {
+                    self.block(body)?;
+                }
+            }
+            StmtKind::For(name, source, body) => {
+                let items = match self.source(source).map_err(stop)? {
+                    Value::List(items) => items,
+                    Value::Str(s) => s.lines().map(|l| Value::Str(l.into())).collect(),
+                    v => return Err(stop(format!("for: cannot loop over {}", v.type_name()).into())),
+                };
+                for item in items {
+                    self.vars.insert(name.clone(), item);
+                    self.block(body)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn source(&mut self, source: &Source) -> Result<Value, Failure> {
+        let pipe = match source {
+            Source::Expr(e) => return Ok(self.eval(e, None)?),
+            Source::Pipe(p) => p,
+        };
+        Ok(match self.pipeline(pipe, Mode::Capture)? {
+            Stream::Objects(l) => Value::List(l.items.into_iter().map(Value::Obj).collect()),
+            Stream::Text(t) => Value::Str(String::from_utf8_lossy(&t).trim_end_matches('\n').into()),
+            _ => Value::Str(String::new()),
+        })
+    }
+
+    /// A command is true when it succeeds, an object pipeline when it also finds something.
+    fn test(&mut self, source: &Source) -> Result<bool, Failure> {
+        let pipe = match source {
+            Source::Expr(e) => return Ok(self.eval(e, None)?.truthy()?),
+            Source::Pipe(p) => p,
+        };
+        let out = self.pipeline(pipe, Mode::Test)?;
+        let found = !matches!(out, Stream::Objects(l) if l.items.is_empty());
+        // The condition answered the question; it is not the script's exit status.
+        Ok(std::mem::take(&mut self.status) == 0 && found)
+    }
+
+    /// Selection made by `pick`, else the last listing.
+    pub fn selection(&self) -> &[Envelope] {
+        self.picked.as_deref().unwrap_or(&self.last)
+    }
+
+    fn pipeline(&mut self, commands: &Pipeline, mode: Mode) -> Result<Stream, Failure> {
+        let mut children: Vec<Child> = Vec::new();
+        let mut stream = Stream::Inherit;
+        let mut result = Ok(());
+        // Set when the last stage is a child whose exit code decides the status.
+        let mut wait_last = false;
+        for (i, cmd) in commands.iter().enumerate() {
+            let last = i + 1 == commands.len();
+            self.status = 0;
+            let before = children.len();
+            stream = match self.stage(cmd, stream, commands.len() == 1, last, mode, &mut children) {
+                Ok(next) => next,
+                Err(Failure::Command(code, msg)) => {
+                    eprintln!("chitin: {msg}");
+                    self.status = code;
+                    Stream::Text(Vec::new())
+                }
+                Err(stop) => {
+                    result = Err(stop);
+                    stream = Stream::Inherit;
+                    break;
+                }
+            };
+            wait_last = last && children.len() > before;
+        }
+        if result.is_ok() {
+            stream = self.finish(stream, mode)?;
+        } else {
+            drop(stream);
+            stream = Stream::Inherit;
+        }
+        let count = children.len();
+        for (i, child) in children.iter_mut().enumerate() {
+            let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(1);
+            if wait_last && i + 1 == count {
+                self.status = code;
+            }
+        }
+        result.map(|()| stream)
+    }
+
+    /// Print or collect what the last stage produced.
+    fn finish(&mut self, stream: Stream, mode: Mode) -> Result<Stream, Failure> {
+        match (stream, mode) {
+            (Stream::Objects(l), Mode::Print) => {
+                print_text(render(&l.items, l.style).as_bytes());
+                self.shown(&l);
+                Ok(Stream::Inherit)
+            }
+            (Stream::Text(t), Mode::Print | Mode::Test) => {
+                print_text(&t);
+                Ok(Stream::Inherit)
+            }
+            (Stream::Pipe(mut out), Mode::Capture) => {
+                let mut buf = Vec::new();
+                out.read_to_end(&mut buf).map_err(|e| format!("read: {e}"))?;
+                Ok(Stream::Text(buf))
+            }
+            (stream, _) => Ok(stream),
+        }
+    }
+
+    fn shown(&mut self, listing: &Listing) {
+        if !listing.from_session {
+            self.last = listing.items.clone();
+            self.picked = None;
+        }
+    }
+
+    fn stage(
+        &mut self,
+        cmd: &Command,
+        mut input: Stream,
+        alone: bool,
+        last: bool,
+        mode: Mode,
+        children: &mut Vec<Child>,
+    ) -> Result<Stream, Failure> {
+        // `$big | show`: a variable holding objects starts a pipeline.
+        if let ([word], Stream::Inherit) = (cmd.words.as_slice(), &input) {
+            if let [Part::Dollar(name)] = word.as_slice() {
+                if let Some(Value::List(items)) = self.vars.get(name) {
+                    let objects = items.iter().map(|v| match v {
+                        Value::Obj(e) => Ok(e.clone()),
+                        v => Err(format!("${name} holds a {}, not objects", v.type_name())),
+                    });
+                    let items = objects.collect::<Result<_, _>>()?;
+                    return Ok(Stream::Objects(Listing {
+                        items,
+                        style: Style::Name,
+                        from_session: false,
+                    }));
+                }
+            }
+        }
+
+        let words = cmd
+            .words
+            .iter()
+            .map(|w| self.join(w, None))
+            .collect::<Result<Vec<_>, _>>()?;
+        let (name, args) = (words[0].as_str(), &words[1..]);
+
+        if let Some(path) = &cmd.stdin {
+            let path = self.join(path, None)?;
+            match File::open(&path) {
+                Ok(f) => input = Stream::File(f),
+                Err(e) => return failed(format!("{path}: {e}")),
+            }
+        }
+        let mut target = None;
+        if let Some(path) = &cmd.stdout {
+            let path = self.join(path, None)?;
+            let mut open = OpenOptions::new();
+            open.create(true).write(true).append(cmd.append).truncate(!cmd.append);
+            match open.open(&path) {
+                Ok(f) => target = Some(f),
+                Err(e) => return failed(format!("{path}: {e}")),
+            }
+        }
+
+        let output = match name {
+            "help" => Stream::Text(builtins::HELP.into()),
+            "clear" => Stream::Text(builtins::CLEAR.into()),
+            "echo" => Stream::Text((args.join(" ") + "\n").into()),
+            "pwd" => match env::current_dir() {
+                Ok(p) => Stream::Text(format!("{}\n", p.display()).into()),
+                Err(e) => return failed(format!("pwd: {e}")),
+            },
+            "cd" | "focus" | "back" | "exit" | "quit" => {
+                if !alone {
+                    return Err(Failure::Fatal(format!("{name}: cannot be used in a pipeline")));
+                }
+                self.session_command(name, args)?;
+                Stream::Text(Vec::new())
+            }
+            "filter" | "show" | "pick" => {
+                let listing = self.verb(name, args, cmd, input)?;
+                if name == "show" {
+                    if last && target.is_none() && mode == Mode::Print {
+                        self.shown(&listing);
+                    }
+                    Stream::Text(render(&listing.items, Style::Table).into())
+                } else {
+                    Stream::Objects(listing)
+                }
+            }
+            "open" => Stream::Objects(self.open(args)?),
+            _ if name == "ls" || (name == "molt" && args.first().is_some_and(|a| a == "list")) => {
+                Stream::Objects(self.listing(name, args)?)
+            }
+            _ => {
+                let capture = target.is_none() && (!last || mode == Mode::Capture);
+                let stdout = match target {
+                    Some(f) => f.into(),
+                    None if capture => Stdio::piped(),
+                    None => Stdio::inherit(),
+                };
+                let out = spawn(name, args, input, stdout, children)?;
+                return Ok(out.map_or(Stream::Text(Vec::new()), Stream::Pipe));
+            }
+        };
+        let Some(mut file) = target else {
+            return Ok(output);
+        };
+        let text = match output {
+            Stream::Objects(l) => render(&l.items, l.style).into(),
+            Stream::Text(t) => t,
+            _ => Vec::new(),
+        };
+        match file.write_all(&text) {
+            Ok(()) => Ok(Stream::Text(Vec::new())),
+            Err(e) => failed(format!("write: {e}")),
+        }
+    }
+
+    fn session_command(&mut self, name: &str, args: &[String]) -> Result<(), Failure> {
+        let dir = match (name, args) {
+            ("exit" | "quit", []) => return Err(Failure::Exit(self.status)),
+            ("exit" | "quit", [code]) => {
+                return match code.parse() {
+                    Ok(code) => Err(Failure::Exit(code)),
+                    Err(_) => failed(format!("{name}: invalid code '{code}'")),
+                };
+            }
+            ("cd", []) => env::var("HOME").unwrap_or_else(|_| "/".into()).into(),
+            ("cd", [dir]) => PathBuf::from(dir),
+            ("focus", [arg]) => match by_index(&self.last, std::slice::from_ref(arg)) {
+                Some(Ok(items)) => match items.as_slice() {
+                    [e] if e.str("path").is_some() => PathBuf::from(e.str("path").unwrap_or_default()),
+                    _ => return failed("focus: expected one directory"),
+                },
+                Some(Err(e)) => return failed(format!("focus: {e}")),
+                None => PathBuf::from(arg),
+            },
+            ("back", []) => match self.focus.pop() {
+                Some(dir) => dir,
+                None => return failed("back: nothing to go back to"),
+            },
+            _ => return failed(format!("{name}: wrong number of arguments")),
+        };
+        let previous = env::current_dir();
+        if let Err(e) = env::set_current_dir(&dir) {
+            return failed(format!("{name}: {}: {e}", dir.display()));
+        }
+        if let ("focus", Ok(previous)) = (name, previous) {
+            self.focus.push(previous);
+        }
+        Ok(())
+    }
+
+    fn verb(
+        &mut self,
+        name: &str,
+        args: &[String],
+        cmd: &Command,
+        input: Stream,
+    ) -> Result<Listing, Failure> {
+        let mut listing = match input {
+            Stream::Objects(l) => l,
+            Stream::Inherit => Listing {
+                items: if name == "pick" { self.last.clone() } else { self.selection().to_vec() },
+                style: Style::Name,
+                from_session: true,
+            },
+            _ => return Err(Failure::Fatal(format!("{name}: needs objects, e.g. from ls"))),
+        };
+        let extra = args.len() > if name == "pick" { 1 } else { 0 };
+        match &cmd.pred {
+            Some(_) if extra => {
+                return Err(Failure::Fatal(format!("{name}: unexpected text after the condition")));
+            }
+            Some(pred) => listing.items = self.select(listing.items, pred)?,
+            None if name == "pick" && !args.is_empty() => match by_index(&listing.items, args) {
+                Some(Ok(items)) => listing.items = items,
+                Some(Err(e)) => return failed(format!("pick: {e}")),
+                None => return failed("pick: expected indices or 'where <condition>'"),
+            },
+            None if name == "pick" => return failed("pick: missing indices"),
+            None if !args.is_empty() => return failed(format!("{name}: takes no arguments")),
+            None => {}
+        }
+        if name == "pick" && listing.from_session {
+            self.picked = Some(listing.items.clone());
+        }
+        Ok(listing)
+    }
+
+    fn open(&self, args: &[String]) -> Result<Listing, Failure> {
+        let items = match args {
+            [] if self.picked.is_some() => self.selection().to_vec(),
+            [] => return failed("open: missing index or path"),
+            _ => match by_index(&self.last, args) {
+                Some(Ok(items)) => items,
+                Some(Err(e)) => return failed(format!("open: {e}")),
+                None => match args.iter().map(|a| from_path(a)).collect() {
+                    Ok(items) => items,
+                    Err(e) => return failed(format!("open: {e}")),
+                },
+            },
+        };
+        Ok(Listing { items, style: Style::Path, from_session: true })
+    }
+
+    /// Run a listing producer in object mode.
+    fn listing(&mut self, name: &str, args: &[String]) -> Result<Listing, Failure> {
+        let long = name == "ls" && args.iter().any(|a| a == "-l");
+        let mut argv: Vec<String> = args.iter().filter(|a| !long || *a != "-l").cloned().collect();
+        argv.push("--chitin".into());
+        let mut children = Vec::new();
+        let mut text = String::new();
+        if let Some(mut out) = spawn(name, &argv, Stream::Inherit, Stdio::piped(), &mut children)? {
+            out.read_to_string(&mut text).map_err(|e| format!("{name}: {e}"))?;
+        }
+        for mut child in children {
+            self.status = child.wait().ok().and_then(|s| s.code()).unwrap_or(1);
+        }
+        Ok(Listing {
+            items: parse_jsonl(&text)?,
+            style: if long { Style::Long } else { Style::Name },
+            from_session: false,
+        })
+    }
+}
+
+fn print_text(text: &[u8]) {
+    let mut out = io::stdout();
+    let _ = out.write_all(text).and_then(|()| out.flush());
+}
+
+fn spawn(
+    name: &str,
+    args: &[String],
+    input: Stream,
+    stdout: Stdio,
+    children: &mut Vec<Child>,
+) -> Result<Option<ChildStdout>, Failure> {
+    let Some(program) = resolve_executable(name) else {
+        return Err(Failure::Command(127, format!("{name}: command not found")));
+    };
+    let mut cmd = process::Command::new(program);
+    cmd.args(args).stdout(stdout);
+    let mut text = None;
+    match input {
+        Stream::Inherit => {}
+        Stream::File(f) => {
+            cmd.stdin(f);
+        }
+        Stream::Pipe(p) => {
+            cmd.stdin(p);
+        }
+        Stream::Text(t) => text = Some(t),
+        // object -> external: plain text, one default field per line (SPEC §10.4).
+        Stream::Objects(l) => text = Some(render(&l.items, l.style).into()),
+    }
+    if text.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => return Err(Failure::Command(126, format!("{name}: {e}"))),
+    };
+    if let (Some(text), Some(mut stdin)) = (text, child.stdin.take()) {
+        // Own thread: the child may fill its output pipe before it reads all input.
+        thread::spawn(move || {
+            let _ = stdin.write_all(&text);
+        });
+    }
+    let out = child.stdout.take();
+    children.push(child);
+    Ok(out)
 }
 
 fn resolve_executable(name: &str) -> Option<PathBuf> {
     if name.contains('/') {
-        let p = PathBuf::from(name);
-        return if is_executable(&p) { Some(p) } else { None };
+        return Some(PathBuf::from(name)).filter(|p| is_executable(p));
     }
-    let path = std::env::var("PATH").unwrap_or_else(|_| "/bin".into());
-    for dir in path.split(':').filter(|d| !d.is_empty()) {
-        let candidate = Path::new(dir).join(name);
-        if is_executable(&candidate) {
-            return Some(candidate);
-        }
-    }
-    None
+    let path = env::var("PATH").unwrap_or_else(|_| "/bin".into());
+    path.split(':')
+        .filter(|d| !d.is_empty() && !name.is_empty())
+        .map(|dir| Path::new(dir).join(name))
+        .find(|p| is_executable(p))
 }
 
 fn is_executable(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
-        path.metadata()
-            .map(|m| m.permissions().mode() & 0o111 != 0)
-            .unwrap_or(true)
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     }
     #[cfg(not(unix))]
     {
-        true
-    }
-}
-
-fn apply_stdio_redirects(cmd: &mut Command, redirects: &Redirects, stdin: bool, stdout: bool) {
-    if stdin {
-        if let Some(path) = &redirects.stdin_path {
-            if let Ok(file) = File::open(path) {
-                cmd.stdin(file);
-            }
-        }
-    }
-    if stdout {
-        if let Some(path) = &redirects.stdout_path {
-            let file = if redirects.stdout_append {
-                OpenOptions::new().create(true).append(true).open(path)
-            } else {
-                OpenOptions::new()
-                    .create(true)
-                    .write(true)
-                    .truncate(true)
-                    .open(path)
-            };
-            if let Ok(file) = file {
-                cmd.stdout(file);
-            }
-        }
-    }
-}
-
-pub fn run_pipeline(commands: &[CommandLine]) -> i32 {
-    if commands.is_empty() {
-        return 0;
-    }
-    if commands.len() == 1 {
-        return run_single(&commands[0]);
-    }
-
-    if pipeline_needs_object_mode(commands) {
-        return run_object_pipeline(commands);
-    }
-
-    if commands[0].words[0] == "echo" {
-        let text = format!("{}\n", commands[0].words[1..].join(" "));
-        if commands.len() == 2 {
-            return run_external_with_stdin(&commands[1], &text);
-        }
-        return run_external_pipeline(&commands[1..], Some(text.into_bytes()));
-    }
-    if commands.iter().any(|c| is_shell_builtin(&c.words[0]) && !is_object_builtin(&c.words[0])) {
-        eprintln!("chitin: pipeline: built-in commands cannot be used in a pipeline (except object verbs and leading echo)");
-        return 1;
-    }
-    run_external_pipeline(commands, None)
-}
-
-fn run_object_pipeline(commands: &[CommandLine]) -> i32 {
-    let mut stream: Vec<crate::ir::Envelope> = Vec::new();
-    let last_idx = commands.len() - 1;
-
-    for (i, line) in commands.iter().enumerate() {
-        let name = &line.words[0];
-        if is_object_builtin(name) {
-            match name.as_str() {
-                "filter" => {
-                    if stream.is_empty() {
-                        eprintln!("chitin: filter: empty object stream");
-                        return 1;
-                    }
-                    let expr = line.words[1..].join(" ");
-                    match filter_objects(&stream, &expr) {
-                        Ok(next) => stream = next,
-                        Err(e) => {
-                            eprintln!("{e}");
-                            return 1;
-                        }
-                    }
-                }
-                "show" => {
-                    if stream.is_empty() {
-                        eprintln!("chitin: show: empty object stream");
-                        return 1;
-                    }
-                    if let Err(e) = show_objects(&stream) {
-                        eprintln!("chitin: show: {e}");
-                        return 1;
-                    }
-                    if i == last_idx {
-                        stream.clear();
-                    }
-                }
-                "pick" => return crate::object::run_pick(&line.words[1..]),
-                "open" => return crate::object::run_open(&line.words[1..]),
-                _ => {}
-            }
-            continue;
-        }
-
-        if is_listing_binary(name) {
-            match run_ls_chitin(&line.words[1..], &line.redirects) {
-                Ok(objs) => {
-                    session::set_last(objs.clone());
-                    stream = objs;
-                }
-                Err(code) => return code,
-            }
-            continue;
-        }
-
-        eprintln!("chitin: pipeline: '{name}' cannot participate in object pipeline yet");
-        return 1;
-    }
-    0
-}
-
-/// Run `ls` with `--chitin`; capture JSONL objects.
-fn run_ls_chitin(args: &[String], redirects: &Redirects) -> Result<Vec<crate::ir::Envelope>, i32> {
-    let program = match resolve_executable("ls") {
-        Some(p) => p,
-        None => {
-            eprintln!("chitin: ls: command not found");
-            return Err(127);
-        }
-    };
-    let mut cmd = Command::new(program);
-    cmd.arg("--chitin");
-    cmd.args(args);
-    apply_stdio_redirects(&mut cmd, redirects, true, true);
-    cmd.stdout(Stdio::piped());
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("chitin: ls: {e}");
-            return Err(1);
-        }
-    };
-    let mut buf = String::new();
-    if let Some(mut out) = child.stdout.take() {
-        let _ = out.read_to_string(&mut buf);
-    }
-    let status = match child.wait() {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("chitin: wait: {e}");
-            return Err(1);
-        }
-    };
-    let code = status.code().unwrap_or(1);
-    if code != 0 && buf.is_empty() {
-        return Err(code);
-    }
-    let objs = match ingest_chitin_stdout(&buf) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("{e}");
-            return Err(1);
-        }
-    };
-    Ok(objs)
-}
-
-fn run_external_with_stdin(line: &CommandLine, input: &str) -> i32 {
-    let program = match resolve_executable(&line.words[0]) {
-        Some(p) => p,
-        None => {
-            eprintln!("chitin: {}: command not found", line.words[0]);
-            return 127;
-        }
-    };
-    let mut cmd = Command::new(program);
-    cmd.args(&line.words[1..]);
-    apply_stdio_redirects(&mut cmd, &line.redirects, true, true);
-    cmd.stdin(Stdio::piped());
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("chitin: {}: {e}", line.words[0]);
-            return 1;
-        }
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(input.as_bytes());
-    }
-    match child.wait() {
-        Ok(s) => s.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("chitin: wait: {e}");
-            1
-        }
-    }
-}
-
-fn run_external_pipeline(commands: &[CommandLine], mut initial_stdin: Option<Vec<u8>>) -> i32 {
-    let n = commands.len();
-    let mut children: Vec<Child> = Vec::with_capacity(n);
-
-    for i in 0..n {
-        let line = &commands[i];
-        let program = match resolve_executable(&line.words[0]) {
-            Some(p) => p,
-            None => {
-                eprintln!("chitin: {}: command not found", line.words[0]);
-                return 127;
-            }
-        };
-
-        let mut cmd = Command::new(program);
-        cmd.args(&line.words[1..]);
-
-        let first = i == 0;
-        let last = i + 1 == n;
-
-        if first {
-            apply_stdio_redirects(&mut cmd, &line.redirects, true, false);
-            if initial_stdin.is_some() {
-                cmd.stdin(Stdio::piped());
-            }
-        }
-        if last {
-            apply_stdio_redirects(&mut cmd, &line.redirects, false, true);
-        }
-
-        if i > 0 {
-            let prev = &mut children[i - 1];
-            if let Some(out) = prev.stdout.take() {
-                cmd.stdin(out);
-            }
-        }
-
-        if !last {
-            cmd.stdout(Stdio::piped());
-        }
-
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("chitin: {}: {e}", line.words[0]);
-                return 1;
-            }
-        };
-
-        if first {
-            if let Some(data) = initial_stdin.take() {
-                if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(&data);
-                }
-            }
-        }
-
-        children.push(child);
-    }
-
-    let mut code = 0;
-    for mut child in children {
-        match child.wait() {
-            Ok(s) => {
-                if let Some(c) = s.code() {
-                    code = c;
-                }
-            }
-            Err(e) => {
-                eprintln!("chitin: wait: {e}");
-                code = 1;
-            }
-        }
-    }
-    code
-}
-
-fn run_single(line: &CommandLine) -> i32 {
-    let cmd_name = &line.words[0];
-    let args = &line.words[1..];
-
-    if cmd_name == "open" {
-        return crate::object::run_open(args);
-    }
-    if cmd_name == "pick" {
-        return crate::object::run_pick(args);
-    }
-    if cmd_name == "filter" {
-        eprintln!("chitin: filter: use in a pipeline after a listing (e.g. ls | filter size > 1024 | show)");
-        return 1;
-    }
-    if cmd_name == "show" {
-        eprintln!("chitin: show: use in a pipeline");
-        return 1;
-    }
-
-    if cmd_name == "ls" && line.redirects.stdout_path.is_none() {
-        match run_ls_chitin(args, &line.redirects) {
-            Ok(objs) => {
-                session::set_last(objs.clone());
-                render_listing_text(&objs);
-                return 0;
-            }
-            Err(code) => return code,
-        }
-    }
-
-    if cmd_name == "echo" && line.redirects.stdout_path.is_some() {
-        let text = args.join(" ");
-        let path = line.redirects.stdout_path.as_ref().unwrap();
-        let open = if line.redirects.stdout_append {
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-        } else {
-            OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(path)
-        };
-        match open {
-            Ok(mut f) => {
-                let _ = writeln!(f, "{text}");
-                return 0;
-            }
-            Err(e) => {
-                eprintln!("chitin: redirection: {e}");
-                return 1;
-            }
-        }
-    }
-
-    match run_builtin(cmd_name, args) {
-        Ok(Some(BuiltinResult::Exit)) => return 0,
-        Ok(Some(BuiltinResult::Continue)) => return 0,
-        Ok(None) => {}
-        Err(e) => {
-            eprintln!("{e}");
-            return 1;
-        }
-    }
-
-    let program = match resolve_executable(cmd_name) {
-        Some(p) => p,
-        None => {
-            eprintln!("chitin: {cmd_name}: command not found");
-            return 127;
-        }
-    };
-
-    let mut cmd = Command::new(program);
-    cmd.args(args);
-    apply_stdio_redirects(&mut cmd, &line.redirects, true, true);
-
-    match cmd.status() {
-        Ok(s) => s.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("chitin: {cmd_name}: {e}");
-            1
-        }
+        path.is_file()
     }
 }

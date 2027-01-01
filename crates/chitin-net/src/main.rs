@@ -19,7 +19,7 @@ Usage:
 
 fn apply() -> Result<(), String> {
     let cfg = config::load(CONFIG)?;
-    linux::set_ipv4(&cfg.loopback_if, "127.0.0.1", "255.0.0.0", false)?;
+    linux::set_ipv4(&cfg.loopback_if, "127.0.0.1", "255.0.0.0")?;
     println!("[ OK ] {} up 127.0.0.1", cfg.loopback_if);
     if !cfg.ethernet_if.is_empty() && !cfg.address.is_empty() {
         let mask = if cfg.netmask.is_empty() {
@@ -27,9 +27,14 @@ fn apply() -> Result<(), String> {
         } else {
             &cfg.netmask
         };
-        // MVP: address + IFF_UP; kernel assigns classful netmask for common QEMU IPs.
-        match linux::set_ipv4(&cfg.ethernet_if, &cfg.address, mask, false) {
-            Ok(()) => println!("[ OK ] {} up {}", cfg.ethernet_if, cfg.address),
+        match linux::set_ipv4(&cfg.ethernet_if, &cfg.address, mask) {
+            Ok(()) => {
+                println!("[ OK ] {} up {}", cfg.ethernet_if, cfg.address);
+                if !cfg.gateway.is_empty() {
+                    linux::add_default_route(&cfg.gateway)?;
+                    println!("[ OK ] default route via {}", cfg.gateway);
+                }
+            }
             Err(e) => {
                 eprintln!("[ WARN ] {e} (interface may appear later in QEMU)");
             }
