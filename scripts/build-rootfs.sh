@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 BIN_DIR="$CARGO_TARGET_DIR/$TARGET/release"
-TOOL_BINS=(ls cat mkdir rm uname cp mv wc grep head tail find)
+TOOL_BINS=(ls cat mkdir rm uname cp mv wc grep head tail find ps kill poweroff reboot)
 REQUIRED_BINS=(init shell molt chitin-net "${TOOL_BINS[@]}")
 for bin in "${REQUIRED_BINS[@]}"; do
   if [[ ! -f "$BIN_DIR/$bin" ]]; then
