@@ -14,23 +14,25 @@ done
 
 echo "[chitin] Assembling rootfs at $ROOTFS_DIR ..."
 rm -rf "$ROOTFS_DIR"
-mkdir -p "$ROOTFS_DIR"/{bin,etc,proc,sys,dev,tmp,run,var/lib/molt,etc/chitin}
+mkdir -p "$ROOTFS_DIR"/{bin,etc,proc,sys,dev,tmp,run,var/lib/molt,etc/chitin,root/examples}
 
 install -m 0755 "$BIN_DIR/init" "$ROOTFS_DIR/bin/init"
 install -m 0755 "$BIN_DIR/shell" "$ROOTFS_DIR/bin/shell"
 install -m 0755 "$BIN_DIR/molt" "$ROOTFS_DIR/bin/molt"
 install -m 0755 "$BIN_DIR/chitin-net" "$ROOTFS_DIR/bin/chitin-net"
 ln -sf shell "$ROOTFS_DIR/bin/sh"
+ln -sf shell "$ROOTFS_DIR/bin/chitin-sh"
 for bin in "${TOOL_BINS[@]}"; do
   install -m 0755 "$BIN_DIR/$bin" "$ROOTFS_DIR/bin/$bin"
 done
 
 install -m 0644 "$ROOT/etc/chitin/network.toml" "$ROOTFS_DIR/etc/chitin/network.toml"
 install -m 0644 "$ROOT/etc/chitin/services.toml" "$ROOTFS_DIR/etc/chitin/services.toml"
+install -m 0644 "$ROOT/etc/chitin/molt.toml" "$ROOTFS_DIR/etc/chitin/molt.toml"
+install -m 0644 "$ROOT/etc/resolv.conf" "$ROOTFS_DIR/etc/resolv.conf"
+install -m 0755 "$ROOT/examples/hello.chi" "$ROOTFS_DIR/root/examples/hello.chi"
 
-if [[ ! -f "$BUILD_DIR/example-hello.molt" ]]; then
-  "$ROOT/scripts/build-example-molt.sh"
-fi
+"$ROOT/scripts/build-example-molt.sh"
 install -m 0644 "$BUILD_DIR/example-hello.molt" "$ROOTFS_DIR/var/lib/molt/example-hello.molt"
 
 echo "[chitin] Rootfs ready."

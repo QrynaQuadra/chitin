@@ -1,49 +1,37 @@
 #!/usr/bin/env bash
-# Phase 3.5 shell object-pipeline smoke (WSL, repo root).
+# Phase 3.5 tracks A–C: tools, object shell and .chi scripts (WSL).
 set -euo pipefail
-DIR="$(dirname "$0")"
-source "$DIR/common.sh"
+source "$(dirname "$0")/common.sh"
+source "$ROOT/scripts/smoke-lib.sh"
 
-if [[ ! -f "$BUILD_DIR/vmlinuz" ]] || [[ ! -f "$BUILD_DIR/initramfs.cpio.gz" ]]; then
-  echo "[chitin] Missing kernel or initramfs. Run scripts/build-all.sh first." >&2
-  exit 1
-fi
+smoke_start qemu-run.sh
+cmd 'ls /bin | filter name == "shell" and size > 1024 | show'
+cmd 'open 1'
+cmd 'ls /bin | filter size > 1GB | show'
+cmd 'ls -l /bin | grep chitin-net'
+cmd 'pick where name == "shell"'
+cmd 'focus /etc/chitin'
+cmd 'pwd'
+cmd 'back'
+cmd 'cp /etc/chitin/network.toml /tmp/n'
+cmd 'cp /tmp/n /tmp/n'
+cmd 'head -n 3 /tmp/n | tail -n 1 | wc -w'
+cmd 'find /etc -name molt.toml'
+cmd 'chitin-sh /root/examples/hello.chi'
+cmd '/root/examples/hello.chi > /tmp/hello.out'
+cmd 'if (grep countdown /tmp/hello.out > /dev/null) { echo script-ok }'
+smoke_stop
 
-CMDS=(
-  'ls /bin | filter size > 1024 | show'
-  'open 1'
-  'exit'
-)
-
-LOG="$(mktemp)"
-trap 'rm -f "$LOG"' EXIT
-
-(
-  sleep 22
-  for cmd in "${CMDS[@]}"; do
-    printf '%s\n' "$cmd"
-    sleep 4
-  done
-) | timeout 200 "$DIR/qemu-run.sh" >"$LOG" 2>&1 || true
-
-echo "=== QEMU phase 3.5 shell smoke (tail) ==="
-tail -50 "$LOG"
-
-FAIL=0
-for needle in 'chitin>' '/bin/shell' 'filter' 'show'; do
-  if grep -q "$needle" "$LOG"; then
-    echo "[ok] saw: $needle"
-  else
-    echo "[fail] missing: $needle" >&2
-    FAIL=1
-  fi
-done
-
-# Expect at least one large /bin binary name in show output (size > 1024)
-if grep -qE '/bin/(shell|molt|init|ls)' "$LOG"; then
-  echo "[ok] north-star listing paths visible"
-else
-  echo "[warn] expected /bin paths in object show output (check manually)" >&2
-fi
-
-exit "$FAIL"
+expect $'shell\t[0-9]+\t/bin/shell'
+expect '/bin/shell'
+expect '-rwxr-xr-x +[0-9]+ chitin-net'
+expect '/etc/chitin'
+expect 'cp: /tmp/n: cannot copy onto or into itself'
+expect ' *3'
+expect '/etc/chitin/molt\.toml'
+expect 'hello from Chitin'
+expect 'files over 1KB: [0-9]+, first: cat'
+expect 'countdown 1'
+expect 'shell found'
+expect 'script-ok'
+smoke_end
