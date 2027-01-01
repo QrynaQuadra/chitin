@@ -24,7 +24,7 @@ if (grep eth0 /etc/chitin/network.toml > /dev/null) { echo found } else { echo m
 
 ## Types and operators
 
-`Int`, `String`, `Bool`, `List`, `Map`, and objects from `ls` (`name`, `path`, `size`, `mode`, `kind`), `molt list` (`name`, `version`, `source`, `channel`) and `ps` (`pid`, `parent`, `name`, `state`, `memory`, `command`).
+`Int`, `String`, `Bool`, `List`, `Map`, and objects from `ls` (`name`, `path`, `size`, `mode`, `kind`), `molt list` (`name`, `version`, `source`, `channel`), `service list` (`docs/services.md`) and `ps` (`pid`, `parent`, `name`, `state`, `memory`, `command`).
 
 `== != < <= > >=`, `+ - * /`, `and or not`. `KB`, `MB`, `GB` multiply by 1024. Types are never converted silently.
 

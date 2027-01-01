@@ -1,3 +1,9 @@
-# Boot-time one-shot commands (Phase 3 MVP).
+# Boot-time one-shot commands, run in order.
 [[oneshot]]
 command = "/bin/chitin-net apply"
+
+# Services run until stopped; output goes to /var/log/<name>.log (docs/services.md).
+# [[service]]
+# name = "klog"
+# command = "/bin/cat /proc/kmsg"
+# restart = "on-failure"   # or "always", "never"

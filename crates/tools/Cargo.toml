@@ -69,3 +69,7 @@ path = "src/bin/poweroff.rs"
 [[bin]]
 name = "reboot"
 path = "src/bin/reboot.rs"
+
+[[bin]]
+name = "service"
+path = "src/bin/service.rs"

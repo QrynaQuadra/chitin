@@ -322,7 +322,10 @@ impl Shell {
                 }
             }
             "open" => Stream::Objects(self.open(args)?),
-            _ if name == "ls" || name == "ps" || (name == "molt" && args.first().is_some_and(|a| a == "list")) => {
+            _ if name == "ls"
+                || name == "ps"
+                || (matches!(name, "molt" | "service") && args.first().is_some_and(|a| a == "list")) =>
+            {
                 Stream::Objects(self.listing(name, args, children)?)
             }
             _ => {
@@ -333,15 +336,20 @@ impl Shell {
                     None => Stdio::inherit(),
                 };
                 let mut args = args.to_vec();
-                // `ps | filter … | kill`: the objects name the processes.
-                if let ("kill", Stream::Objects(l)) = (name, &input) {
+                // `ps | filter … | kill`: only the reference goes on, never the object.
+                let reference = match name {
+                    "kill" => Some(("process", "pid", "kill: needs processes from ps")),
+                    "service" => Some(("service", "ref", "service: needs services from service list")),
+                    _ => None,
+                };
+                if let (Some((kind, field, message)), Stream::Objects(l)) = (reference, &input) {
                     if l.items.is_empty() {
                         return Ok(Stream::Text(Vec::new()));
                     }
                     for e in &l.items {
-                        match e.fields.get("pid") {
-                            Some(Value::Int(pid)) => args.push(pid.to_string()),
-                            _ => return Err(Failure::Fatal("kill: needs processes from ps".into())),
+                        match e.fields.get(field) {
+                            Some(value) if e.kind == kind => args.push(value.text()?),
+                            _ => return Err(Failure::Fatal(message.into())),
                         }
                     }
                     input = Stream::Inherit;

@@ -39,6 +39,13 @@ fn line(e: &Envelope, style: Style) -> String {
         ("process", _) => {
             format!("{:>7} {:<10} {:>10} {}", text("pid"), text("state"), text("memory"), text("command"))
         }
+        ("service", Style::Table) => {
+            format!("{name}\t{}\t{}\t{}", text("state"), text("pid"), text("command"))
+        }
+        // The same line as plain `service list`.
+        ("service", _) => {
+            format!("{name:<16} {:<10} {:>7} {}", text("state"), text("pid"), text("command"))
+        }
         (_, Style::Name) => name,
         (_, Style::Long) => format!("{} {:>8} {name}", text("mode"), text("size")),
         (_, Style::Path) => text("path"),

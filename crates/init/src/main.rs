@@ -1,35 +1,48 @@
+mod config;
+mod control;
 mod services;
 mod shutdown;
 mod switch_root;
 
 use std::ffi::CString;
 use std::fs;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus};
 use std::thread;
 use std::time::Duration;
 
-/// Wait for `child` while reaping every orphan PID 1 inherits. There is no SIGCHLD
-/// handler: it raced with the wait and could take the child's status first.
-fn supervise(child: Child) -> std::io::Result<ExitStatus> {
+use services::{Services, Settings};
+
+/// Wait until some child is dead, but leave it to be collected.
+fn next_dead_child() -> std::io::Result<i32> {
     loop {
-        let mut status: libc::c_int = 0;
-        let pid = unsafe { libc::waitpid(-1, &mut status, 0) };
-        if pid == child.id() as libc::pid_t {
-            return Ok(ExitStatus::from_raw(status));
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let flags = libc::WEXITED | libc::WNOWAIT;
+        if unsafe { libc::waitid(libc::P_ALL, 0, &mut info, flags) } == 0 {
+            return Ok(unsafe { info.si_pid() });
         }
-        if pid < 0 {
-            let e = std::io::Error::last_os_error();
-            if e.kind() != std::io::ErrorKind::Interrupted {
-                return Err(e);
-            }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
         }
     }
 }
 
-/// Start and supervise a program. init blocks its shutdown signals, and a child would
-/// inherit that and never see SIGTERM.
-fn run(cmd: &mut Command) -> std::io::Result<ExitStatus> {
+/// Wait for `child` while reaping services and every orphan PID 1 inherits. There is no
+/// SIGCHLD handler: it raced with the wait and could take the child's status first.
+fn supervise(mut child: Child, services: &Services) -> std::io::Result<ExitStatus> {
+    loop {
+        let pid = next_dead_child()?;
+        if pid == child.id() as i32 {
+            return child.wait();
+        }
+        services.reap(pid);
+    }
+}
+
+/// init blocks its shutdown signals. A child would inherit that and never see SIGTERM.
+fn unblock_signals(cmd: &mut Command) {
     unsafe {
         cmd.pre_exec(|| {
             let mut none: libc::sigset_t = std::mem::zeroed();
@@ -38,11 +51,25 @@ fn run(cmd: &mut Command) -> std::io::Result<ExitStatus> {
             Ok(())
         });
     }
-    cmd.spawn().and_then(supervise)
+}
+
+/// Start a program and wait for its end.
+fn run(cmd: &mut Command, services: &Services) -> std::io::Result<ExitStatus> {
+    unblock_signals(cmd);
+    supervise(cmd.spawn()?, services)
+}
+
+fn run_oneshot(parts: &[String], services: &Services) {
+    println!("[ INFO ] Service: {}", parts.join(" "));
+    match run(Command::new(&parts[0]).args(&parts[1..]), services) {
+        Ok(s) if s.success() => println!("[ OK ] Service finished"),
+        Ok(s) => eprintln!("[ WARN ] Service exit: {s}"),
+        Err(e) => eprintln!("[ WARN ] Service failed: {e}"),
+    }
 }
 
 /// The shell leads its own session with the console as controlling terminal; Ctrl-C needs that.
-fn run_shell() -> std::io::Result<ExitStatus> {
+fn run_shell(services: &Services) -> std::io::Result<ExitStatus> {
     let mut cmd = Command::new("/bin/shell");
     unsafe {
         cmd.pre_exec(|| {
@@ -52,7 +79,7 @@ fn run_shell() -> std::io::Result<ExitStatus> {
             Ok(())
         });
     }
-    run(&mut cmd)
+    run(&mut cmd, services)
 }
 
 fn mount_fs(source: &str, target: &str, fstype: &str) -> bool {
@@ -91,17 +118,34 @@ fn main() {
 
     switch_root::maybe_switch_root(mount_fs);
 
-    shutdown::watch();
-    services::run_boot_services();
-
+    // Before the first thread and the first program.
     std::env::set_var("PATH", "/bin");
     std::env::set_var("HOME", "/root");
     std::env::set_var("TERM", "linux");
 
+    shutdown::watch();
+    let services = Services::new(Settings {
+        config: "/etc/chitin/services.toml".into(),
+        logs: "/var/log".into(),
+        pause: Duration::from_secs(1),
+        patience: Duration::from_secs(5),
+    });
+    let (config, errors) = services.read_config();
+    for e in errors {
+        eprintln!("[ WARN ] {e}");
+    }
+    for command in &config.oneshots {
+        run_oneshot(command, &services);
+    }
+    services.start_all();
+    if let Err(e) = control::listen(Path::new("/run/chitin/init.sock"), services.clone()) {
+        eprintln!("[ WARN ] No service control: {e}");
+    }
+
     loop {
         println!("[ INFO ] Starting the shell...");
 
-        match run_shell() {
+        match run_shell(&services) {
             Ok(status) => {
                 shutdown::hold_if_stopping();
                 println!("[ INFO ] Shell terminated ({status}). Restarting...");
@@ -118,16 +162,27 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Tests that reap children would steal them from each other.
+    pub static CHILDREN: Mutex<()> = Mutex::new(());
 
     /// The old SIGCHLD handler lost about 1 in 200 exit codes here.
     #[test]
     fn supervise_keeps_exit_codes_and_reaps_orphans() {
+        let _only = CHILDREN.lock().unwrap_or_else(|e| e.into_inner());
+        let services = Services::new(Settings {
+            config: "/nonexistent".into(),
+            logs: "/nonexistent".into(),
+            pause: Duration::ZERO,
+            patience: Duration::ZERO,
+        });
         unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) };
         for i in 0..1000 {
             let code = i % 200;
             let script = format!("(exit 7) & (sleep 0 &) ; exit {code}");
             let child = Command::new("/bin/sh").args(["-c", &script]).spawn().unwrap();
-            assert_eq!(supervise(child).unwrap().code(), Some(code));
+            assert_eq!(supervise(child, &services).unwrap().code(), Some(code));
         }
     }
 }

@@ -8,9 +8,13 @@ use std::time::{Duration, Instant};
 
 static STOPPING: AtomicBool = AtomicBool::new(false);
 
+pub fn stopping() -> bool {
+    STOPPING.load(Ordering::SeqCst)
+}
+
 /// Never returns once a shutdown has begun, so the main loop starts no new shell.
 pub fn hold_if_stopping() {
-    while STOPPING.load(Ordering::SeqCst) {
+    while stopping() {
         thread::park();
     }
 }
@@ -34,7 +38,9 @@ pub fn watch() {
 
 fn shut_down(reboot: bool) {
     STOPPING.store(true, Ordering::SeqCst);
-    println!("\n[ INFO ] {}...", if reboot { "Rebooting" } else { "Powering off" });
+    // One write: the shell may print its prompt at the same moment.
+    let what = if reboot { "Rebooting" } else { "Powering off" };
+    print!("{}", format!("\n[ INFO ] {what}...\n"));
     unsafe {
         libc::kill(-1, libc::SIGTERM);
         // Stopped processes act on SIGTERM only when they run again.
