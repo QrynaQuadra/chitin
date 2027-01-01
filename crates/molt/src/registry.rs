@@ -1,52 +1,115 @@
+//! Installed packages: `<name>.toml` (metadata) and `<name>.files` (owned paths).
+
+use std::collections::BTreeMap;
 use std::fs;
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use crate::manifest::Manifest;
+use crate::manifest::{is_plain, key_value, parse_manifest, Manifest};
 
-pub const REGISTRY_DIR: &str = "/var/lib/molt";
+pub const REGISTRY_DIR: &str = "var/lib/molt";
 
-pub fn registry_path(name: &str) -> PathBuf {
-    Path::new(REGISTRY_DIR).join(format!("{name}.toml"))
+#[derive(Debug, Clone, PartialEq)]
+pub struct Installed {
+    pub manifest: Manifest,
+    /// `local` or `remote`
+    pub source: String,
+    pub channel: String,
 }
 
-pub fn write_installed(manifest: &Manifest) -> Result<(), String> {
-    fs::create_dir_all(REGISTRY_DIR).map_err(|e| format!("molt: registry: {e}"))?;
+pub fn dir(root: &Path) -> PathBuf {
+    root.join(REGISTRY_DIR)
+}
+
+fn file(root: &Path, name: &str, ext: &str) -> PathBuf {
+    dir(root).join(format!("{name}.{ext}"))
+}
+
+/// Chitin has no shutdown command yet, so a rename must reach the disk right away.
+pub fn sync_parent(path: &Path) -> io::Result<()> {
+    if cfg!(unix) {
+        fs::File::open(path.parent().unwrap_or(path))?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// Write through a temporary file so a crash never leaves half a file.
+pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    let save = || -> io::Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(data)?;
+        file.sync_all()?;
+        fs::rename(&tmp, path)?;
+        sync_parent(path)
+    };
+    save()
+        .map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+pub fn write(root: &Path, pkg: &Installed, files: &[String]) -> Result<(), String> {
+    fs::create_dir_all(dir(root)).map_err(|e| format!("registry: {e}"))?;
+    let m = &pkg.manifest;
+    write_atomic(&file(root, &m.name, "files"), (files.join("\n") + "\n").as_bytes())?;
     let body = format!(
-        "name = \"{}\"\nversion = \"{}\"\ndescription = \"{}\"\n",
-        manifest.name, manifest.version, manifest.description
+        "name = \"{}\"\nversion = \"{}\"\ndescription = \"{}\"\nsource = \"{}\"\nchannel = \"{}\"\n",
+        m.name, m.version, m.description, pkg.source, pkg.channel
     );
-    fs::write(registry_path(&manifest.name), body)
-        .map_err(|e| format!("molt: write registry: {e}"))
+    write_atomic(&file(root, &m.name, "toml"), body.as_bytes())
 }
 
-pub fn remove_installed(name: &str) -> Result<(), String> {
-    let p = registry_path(name);
-    if p.is_file() {
-        fs::remove_file(&p).map_err(|e| format!("molt: shed: {e}"))
-    } else {
-        Err(format!("molt: package '{name}' is not installed"))
+pub fn read(root: &Path, name: &str) -> Result<Option<Installed>, String> {
+    if !is_plain(name) {
+        return Err(format!("invalid package name '{}'", name.escape_default()));
+    }
+    let text = match fs::read_to_string(file(root, name, "toml")) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("registry: {name}: {e}")),
+    };
+    let get = |key| text.lines().filter_map(key_value).find(|(k, _)| *k == key).map(|(_, v)| v.to_string());
+    Ok(Some(Installed {
+        manifest: parse_manifest(&text).map_err(|e| format!("registry: {name}: {e}"))?,
+        // Phase 3 entries have neither field.
+        source: get("source").unwrap_or_else(|| "local".into()),
+        channel: get("channel").unwrap_or_default(),
+    }))
+}
+
+/// Paths owned by `name`, relative to the root; directories end in `/`.
+pub fn files(root: &Path, name: &str) -> Result<Vec<String>, String> {
+    match fs::read_to_string(file(root, name, "files")) {
+        Ok(text) => Ok(text.lines().filter(|l| !l.is_empty()).map(String::from).collect()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("registry: {name}: {e}")),
     }
 }
 
-pub fn list_installed() -> Result<Vec<(String, String)>, String> {
-    fs::create_dir_all(REGISTRY_DIR).map_err(|e| format!("molt: registry: {e}"))?;
-    let mut out = Vec::new();
-    for entry in fs::read_dir(REGISTRY_DIR).map_err(|e| format!("molt: list: {e}"))? {
-        let entry = entry.map_err(|e| format!("molt: list: {e}"))?;
-        let path = entry.path();
+pub fn list(root: &Path) -> Result<Vec<Installed>, String> {
+    let mut out = BTreeMap::new();
+    let entries = match fs::read_dir(dir(root)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("registry: {e}")),
+    };
+    for entry in entries {
+        let path = entry.map_err(|e| format!("registry: {e}"))?.path();
+        let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         if path.extension().is_some_and(|e| e == "toml") {
-            let text = fs::read_to_string(&path).map_err(|e| format!("molt: list: {e}"))?;
-            if let Ok(m) = crate::manifest::parse_manifest(&text) {
-                out.push((m.name, m.version));
+            if let Some(pkg) = read(root, &name)? {
+                out.insert(name, pkg);
             }
         }
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(out)
+    Ok(out.into_values().collect())
 }
 
-pub fn read_installed(name: &str) -> Result<Manifest, String> {
-    let text = fs::read_to_string(registry_path(name))
-        .map_err(|_| format!("molt: package '{name}' is not installed"))?;
-    crate::manifest::parse_manifest(&text)
+pub fn forget(root: &Path, name: &str) -> Result<(), String> {
+    for ext in ["toml", "files"] {
+        match fs::remove_file(file(root, name, ext)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(format!("registry: {name}: {e}")),
+            _ => {}
+        }
+    }
+    Ok(())
 }

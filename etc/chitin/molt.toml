@@ -1,0 +1,6 @@
+# Package repository: a static HTTPS directory with index.json and .molt files.
+# The environment variable CHITIN_MOLT_REPO overrides it.
+# repo = "https://example.org/chitin"
+
+# Trust only this CA file instead of the built-in public roots (self-signed servers):
+# ca = "/etc/chitin/repo-ca.pem"
