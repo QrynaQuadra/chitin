@@ -125,6 +125,7 @@ Smoke tests (WSL; each script should exit **0**):
 ./scripts/qemu-smoke-phase35-disk.sh   # ext4 root disk
 ./scripts/qemu-smoke-phase351.sh       # Ctrl-C, ps, editing, reboot, poweroff
 ./scripts/qemu-smoke-phase36a.sh       # supervised services
+./scripts/qemu-smoke-phase36b.sh       # functions and kits
 ./scripts/test-host.sh && ./scripts/test-molt.sh   # fast checks without QEMU
 ```
 
@@ -195,7 +196,7 @@ Frozen baseline **boot + basic skeleton** — not a daily-driver / wide CLI.
 ### Phase 3.6 — Services, then language
 
 - [x] 3.6a: supervised services, `service list | filter state == "failed" | show` (`docs/services.md`, in review)
-- [ ] 3.6b: `fn`, `import`, `.kit` modules
+- [x] 3.6b: `fn`, `import`, `.kit` modules, object templates (`docs/chi.md`, in review)
 
 ### Phase 4 — Graphics foundation
 

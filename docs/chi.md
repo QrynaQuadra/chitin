@@ -37,4 +37,63 @@ After `filter` and `pick where`, `>` compares. Everywhere else it redirects.
   `chitin: script.chi:4:7: message` for syntax, `chitin: script.chi:4: message` at run time.
 - `exit n` ends the script; otherwise its exit code is that of the last command.
 
-`fn`, `import` and `.kit` modules belong to Phase 3.6.
+## Functions
+
+```text
+fn big(dir, min) { return ls $dir | filter size > min }
+
+big("/bin", 1MB) | show            # a call can start a pipeline
+for f in big("/bin", 1MB) { echo ${f.name} }
+echo ${len(big("/bin", 1MB))}
+```
+
+- No space before `(`. Arguments are expressions: `big("/bin", 1MB)`, not `big(/bin, 1MB)`.
+- `return` takes an expression or a pipeline. Output of commands inside goes to the screen; only the returned value goes on.
+- A function reads outer variables. Its own `let` never changes them.
+- In `filter`, fields win over variables with the same name. Write `filter name == $name` for the variable.
+- A call as a command sets the exit status like a command: that of the last command inside.
+
+Built in: `len(x)`, `split(text, by)`, `trim(text)`, `int(text)`, `exists(path)`. `+` also joins lists.
+
+## Kits (`.kit`)
+
+A kit holds `import`, `let`, `fn` and `object`. `export` makes a name visible outside.
+
+```text
+# disks.kit
+export let limit = 100MB
+export fn full(dir) { return ls $dir | filter size > limit }
+```
+
+```text
+import disks                 # disks.kit next to this file, then /lib/chitin/kits
+import "lib/disks.kit"       # relative to this file
+disks.full("/var/log") | show
+echo ${disks.limit}
+```
+
+- In the interactive shell and with `-c`, "next to this file" is the current directory.
+- A kit loads once per process. After a change, start a new shell.
+- Circular imports are an error. Errors inside a kit show the line of the script, then the line of the kit.
+
+Supplied kits:
+
+| Kit | Functions |
+|-----|-----------|
+| `text` | `lines(s)`, `words(s)`, `join(list, by)`, `contains(s, part)`, `starts_with(s, part)`, `replace(s, from, to)` |
+| `fs` | `read(path)`, `lines(path)`, `write(path, content)`, `append(path, content)`, `files(dir)`, `dirs(dir)`, `total(list)` |
+
+Example: `examples/import-demo.chi`.
+
+## Object templates
+
+```text
+object data Note { title: String, size: Int }
+object resource Disk { ref: String, size: Int }
+
+let n = Note({title: "x", size: 3})
+```
+
+- Field types: `String`, `Int`, `Bool`. Missing, extra or wrong fields are errors.
+- A **resource** stands for something live. It must have `ref`, and a pipe to a program carries only `ref`.
+- Template names start with a capital. System kinds (`process`, `service`, …) do not, so a script cannot make an object that `kill` or `service` accepts.
