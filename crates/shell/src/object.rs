@@ -1,206 +1,94 @@
-use std::io::{self, Write};
+//! Object verbs: filter, show, pick, open (SPEC §10.3).
 
-use crate::ir::{parse_jsonl, Envelope, FieldValue};
-use crate::session;
+use std::path::Path;
 
-pub fn is_object_builtin(name: &str) -> bool {
-    matches!(name, "filter" | "show" | "open" | "pick")
+use crate::exec::Shell;
+use crate::ir::Envelope;
+use crate::parse::Expr;
+use crate::value::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Style {
+    /// Default text form: what external commands see (SPEC §10.4).
+    Name,
+    /// `ls -l`
+    Long,
+    /// `open`
+    Path,
+    /// `show`
+    Table,
 }
 
-pub fn pipeline_needs_object_mode(commands: &[crate::parse::CommandLine]) -> bool {
-    commands.iter().any(|c| is_object_builtin(&c.words[0]))
+pub fn render(items: &[Envelope], style: Style) -> String {
+    items.iter().map(|e| line(e, style) + "\n").collect()
 }
 
-pub fn filter_objects(list: &[Envelope], expr: &str) -> Result<Vec<Envelope>, String> {
-    let expr = expr.trim();
-    if expr.is_empty() {
-        return Err("chitin: filter: empty expression".into());
+fn line(e: &Envelope, style: Style) -> String {
+    let text = |key: &str| e.fields.get(key).and_then(|v| v.text().ok()).unwrap_or_default();
+    let name = text("name");
+    match (e.kind.as_str(), style) {
+        ("package", Style::Table) => format!("{name}\t{}\t{}", text("version"), text("source")),
+        ("package", _) => {
+            let note = if text("source") == "available" { " (available)" } else { "" };
+            format!("{name} {}{note}", text("version"))
+        }
+        (_, Style::Name) => name,
+        (_, Style::Long) => format!("{} {:>8} {name}", text("mode"), text("size")),
+        (_, Style::Path) => text("path"),
+        (_, Style::Table) => format!("{name}\t{}\t{}", text("size"), text("path")),
     }
-    let pred = parse_filter_expr(expr)?;
-    Ok(list
-        .iter()
-        .filter(|e| pred(e))
-        .cloned()
-        .collect())
 }
 
-struct FilterPred {
-    field: String,
-    op: CmpOp,
-    value: FilterRhs,
-}
-
-#[derive(Clone, Copy)]
-enum CmpOp {
-    Gt,
-    Lt,
-    Ge,
-    Le,
-    Eq,
-    Ne,
-}
-
-#[derive(Clone)]
-enum FilterRhs {
-    Int(i64),
-    Str(String),
-}
-
-fn parse_filter_expr(expr: &str) -> Result<impl Fn(&Envelope) -> bool, String> {
-    let pred = parse_filter_struct(expr)?;
-    let field = pred.field;
-    let op = pred.op;
-    let value = pred.value;
-    Ok(move |e: &Envelope| compare_envelope(e, &field, op, &value))
-}
-
-fn parse_filter_struct(expr: &str) -> Result<FilterPred, String> {
-    let expr = expr.split_whitespace().collect::<Vec<_>>();
-    if expr.len() < 3 {
-        return Err(format!(
-            "chitin: filter: expected '<field> <op> <value>', got '{expr:?}'"
-        ));
-    }
-    let field = expr[0].to_string();
-    let op = match expr[1] {
-        ">" => CmpOp::Gt,
-        "<" => CmpOp::Lt,
-        ">=" => CmpOp::Ge,
-        "<=" => CmpOp::Le,
-        "==" | "=" => CmpOp::Eq,
-        "!=" => CmpOp::Ne,
-        other => return Err(format!("chitin: filter: unknown operator '{other}'")),
-    };
-    let rhs_raw = expr[2..].join(" ");
-    let value = if rhs_raw.starts_with('"') && rhs_raw.ends_with('"') && rhs_raw.len() >= 2 {
-        FilterRhs::Str(rhs_raw[1..rhs_raw.len() - 1].to_string())
-    } else if let Ok(n) = rhs_raw.parse::<i64>() {
-        FilterRhs::Int(n)
-    } else {
-        FilterRhs::Str(rhs_raw)
-    };
-    Ok(FilterPred { field, op, value })
-}
-
-fn compare_envelope(e: &Envelope, field: &str, op: CmpOp, rhs: &FilterRhs) -> bool {
-    match rhs {
-        FilterRhs::Int(want) => {
-            let Some(got) = e.field_i64(field) else {
-                return false;
-            };
-            match op {
-                CmpOp::Gt => got > *want,
-                CmpOp::Lt => got < *want,
-                CmpOp::Ge => got >= *want,
-                CmpOp::Le => got <= *want,
-                CmpOp::Eq => got == *want,
-                CmpOp::Ne => got != *want,
+impl Shell {
+    pub fn select(&self, items: Vec<Envelope>, pred: &Expr) -> Result<Vec<Envelope>, String> {
+        let mut out = Vec::new();
+        for e in items {
+            if self.eval(pred, Some(&e))?.truthy()? {
+                out.push(e);
             }
         }
-        FilterRhs::Str(want) => {
-            let got = e.field_str(field).unwrap_or("");
-            match op {
-                CmpOp::Eq => got == want,
-                CmpOp::Ne => got != want,
-                _ => false,
+        Ok(out)
+    }
+}
+
+/// `2`, `2-4`, `2,5` and combinations; None when `arg` is not an index list.
+fn indices(arg: &str) -> Option<Vec<(usize, usize)>> {
+    arg.split(',')
+        .map(|part| {
+            let (from, to) = part.split_once('-').unwrap_or((part, part));
+            Some((from.parse().ok()?, to.parse().ok()?))
+        })
+        .collect()
+}
+
+/// Items at 1-based `args`; None when some argument is not an index list.
+pub fn by_index(items: &[Envelope], args: &[String]) -> Option<Result<Vec<Envelope>, String>> {
+    let ranges: Vec<_> = args.iter().map(|a| indices(a)).collect::<Option<Vec<_>>>()?.concat();
+    let mut out = Vec::new();
+    for (from, to) in ranges {
+        match from.checked_sub(1).and_then(|start| items.get(start..to)) {
+            Some(slice) if !slice.is_empty() => out.extend_from_slice(slice),
+            _ => {
+                let range = if from == to { from.to_string() } else { format!("{from}-{to}") };
+                return Some(Err(format!("no item {range} in the listing (1-{})", items.len())));
             }
         }
     }
+    Some(Ok(out))
 }
 
-pub fn show_objects(list: &[Envelope]) -> io::Result<()> {
-    let mut out = io::stdout();
-    for e in list {
-        match e.kind.as_str() {
-            "dir-entry" => {
-                let name = e.field_str("name").unwrap_or("?");
-                let size = e.field_i64("size").unwrap_or(0);
-                let path = e.field_str("path").unwrap_or("");
-                writeln!(out, "{name}\t{size}\t{path}")?;
-            }
-            other => writeln!(
-                out,
-                "{} {}",
-                other,
-                e.field_str("name").unwrap_or("-")
-            )?,
-        }
-    }
-    Ok(())
-}
-
-pub fn render_listing_text(list: &[Envelope]) {
-    for e in list {
-        if e.kind != "dir-entry" {
-            continue;
-        }
-        let name = e.field_str("name").unwrap_or("?");
-        println!("{name}");
-    }
-}
-
-pub fn run_open(args: &[String]) -> i32 {
-    if args.is_empty() {
-        eprintln!("chitin: open: missing index or path");
-        return 1;
-    }
-    let arg = &args[0];
-    if let Ok(idx) = arg.parse::<usize>() {
-        match session::last_get(idx) {
-            Some(e) => {
-                if let Some(path) = e.field_str("path") {
-                    println!("{path}");
-                    return 0;
-                }
-            }
-            None => {
-                eprintln!(
-                    "chitin: open: no item {idx} in $last (len {})",
-                    session::last_len()
-                );
-                return 1;
-            }
-        }
-    }
-    println!("{arg}");
-    0
-}
-
-pub fn run_pick(args: &[String]) -> i32 {
-    if args.is_empty() {
-        eprintln!("chitin: pick: missing indices");
-        return 1;
-    }
-    if args[0] == "where" {
-        eprintln!("chitin: pick where: not implemented in this milestone");
-        return 1;
-    }
-    let mut indices = Vec::new();
-    for a in args {
-        let idx: usize = match a.parse() {
-            Ok(n) => n,
-            Err(_) => {
-                eprintln!("chitin: pick: invalid index '{a}'");
-                return 1;
-            }
-        };
-        indices.push(idx);
-    }
-    session::set_pick(indices);
-    0
-}
-
-pub fn ingest_chitin_stdout(data: &str) -> Result<Vec<Envelope>, String> {
-    parse_jsonl(data)
-}
-
-pub fn envelope_display_name(e: &Envelope) -> String {
-    e.field_str("name")
-        .map(String::from)
-        .unwrap_or_else(|| e.kind.clone())
-}
-
-#[allow(dead_code)]
-pub fn set_field(envelope: &mut Envelope, key: &str, val: FieldValue) {
-    envelope.fields.insert(key.to_string(), val);
+pub fn from_path(arg: &str) -> Result<Envelope, String> {
+    let meta = std::fs::metadata(arg).map_err(|e| format!("{arg}: {e}"))?;
+    let path = std::path::absolute(arg).map_err(|e| format!("{arg}: {e}"))?;
+    let name = path.file_name().unwrap_or(Path::new("/").as_os_str());
+    Ok(Envelope {
+        kind: if meta.is_dir() { "dir" } else { "file" }.into(),
+        fields: [
+            ("name".to_string(), Value::Str(name.to_string_lossy().into_owned())),
+            ("path".to_string(), Value::Str(path.to_string_lossy().into_owned())),
+            ("size".to_string(), Value::Int(meta.len() as i64)),
+        ]
+        .into(),
+        children: Vec::new(),
+    })
 }

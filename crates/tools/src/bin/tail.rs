@@ -8,16 +8,15 @@ fn tail_file(n: usize, path: Option<&str>) -> io::Result<()> {
         Some(p) => Box::new(io::BufReader::new(File::open(p)?)),
         None => Box::new(io::BufReader::new(io::stdin())),
     };
-    let mut buf: VecDeque<String> = VecDeque::with_capacity(n + 1);
+    let mut buf: VecDeque<String> = VecDeque::new();
     for line in reader.lines() {
-        let line = line?;
-        if buf.len() == n {
+        buf.push_back(line?);
+        if buf.len() > n {
             buf.pop_front();
         }
-        buf.push_back(line);
     }
     for line in buf {
-        println!("{line}");
+        tools::print_line(line);
     }
     Ok(())
 }

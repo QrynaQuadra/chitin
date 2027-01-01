@@ -17,13 +17,13 @@ fn simple_glob_match(name: &str, pattern: &str) -> bool {
 }
 
 fn walk(dir: &Path, maxdepth: Option<usize>, name_glob: Option<&str>, depth: usize) -> io::Result<()> {
-    use std::io;
     if let Some(max) = maxdepth {
         if depth > max {
             return Ok(());
         }
     }
     let read = fs::read_dir(dir).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dir.display())))?;
+    let mut failed = None;
     for entry in read {
         let entry = entry?;
         let path = entry.path();
@@ -32,13 +32,16 @@ fn walk(dir: &Path, maxdepth: Option<usize>, name_glob: Option<&str>, depth: usi
             .unwrap_or_default()
             .to_string_lossy();
         if name_glob.is_none() || simple_glob_match(&base, name_glob.unwrap()) {
-            println!("{}", path.display());
+            tools::print_line(path.display());
         }
-        if path.is_dir() {
-            walk(&path, maxdepth, name_glob, depth + 1)?;
+        // Not through symlinks: a link back up (as in /sys) would never end.
+        if entry.file_type()?.is_dir() {
+            if let Err(e) = walk(&path, maxdepth, name_glob, depth + 1) {
+                failed = Some(e);
+            }
         }
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
 }
 
 fn main() {

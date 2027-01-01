@@ -2,13 +2,13 @@ use std::env;
 use std::fs::File;
 use std::io::{self, BufRead};
 
-fn head_file(mut n: usize, path: Option<&str>) -> io::Result<()> {
+fn head_file(n: usize, path: Option<&str>) -> io::Result<()> {
     let reader: Box<dyn BufRead> = match path {
         Some(p) => Box::new(io::BufReader::new(File::open(p)?)),
         None => Box::new(io::BufReader::new(io::stdin())),
     };
     for line in reader.lines().take(n) {
-        println!("{}", line?);
+        tools::print_line(line?);
     }
     Ok(())
 }
