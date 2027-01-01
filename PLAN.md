@@ -4,7 +4,7 @@ Executable checklist derived from `SPEC.md` (local). Work **stops at phase bound
 
 **Frozen baseline:** Phases **1–3 v1** = **boot + basic skeleton** (all signed off, 2026-12-13).
 
-**Approval:** Phase 1–3 as above · **`approved — start Phase 3.5`** (2026-12-13): merged (2027-01-01) · **Phase 3.5.1** implemented, review pending · **Phase 3.6** after that review.
+**Approval:** Phase 1–3 as above · **`approved — start Phase 3.5`** (2026-12-13): merged (2027-01-01) · **Phase 3.5.1** merged (2027-01-01) · **Phase 3.6** approved (2027-01-01) as **3.6a services → 3.6b language**, each its own PR.
 
 **Legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 
@@ -241,10 +241,29 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 
 ---
 
-## Phase 3.6 — Chitin Kit Modules, Functions & Resource Objects
+## Phase 3.6a — Services
 
-**Short name:** Phase 3.6.  
-**Depends on:** Phase 3.5 review gate + **`approved — start Phase 3.6`**.  
+**Approved** 2027-01-01: services come before the language, because DHCP, login and the desktop need them.
+
+**Definition of Done**
+
+- [x] **`[[service]]`** in `/etc/chitin/services.toml`: `name`, `command`, `restart` (`on-failure`, `always`, `never`).
+- [x] **init supervises:** restart with growing pauses, `failed` after 5 restarts in a row, whole process group stopped.
+- [x] **Logs** in `/var/log/<name>.log`, with init's own notes.
+- [x] **Control** over `/run/chitin/init.sock` (root only). `poweroff` and `reboot` stay on signals.
+- [x] **`service list | start | stop | restart`**; list gives **resource objects**, pipes pass only `ref` (SPEC §10.2.1).
+- [x] Tests: unit tests in `init`, `scripts/qemu-smoke-phase36a.sh`. Documented in `docs/services.md`.
+
+**Out of scope:** dependencies between services, timers, log rotation, running as another user.
+
+**Review gate:** maintainer review of the 3.6a PR before 3.6b starts.
+
+---
+
+## Phase 3.6b — Chitin Kit Modules, Functions & Resource Objects
+
+**Short name:** Phase 3.6b.  
+**Depends on:** 3.6a review gate.  
 **Goal:** **`.kit`** modules, **`fn`**, **`object`** templates (data & resource), **`import`**, hardened resource references, standard kit libraries.
 
 ### 3.6.1 Language & modules
@@ -270,8 +289,7 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 
 **Definition of Done**
 
-- [ ] **Service** (or stub) resource type: listing emits **resource envelope**; pipe passes **ref only**; one documented operation (e.g. `show` / future verb) validates authority.
-- [ ] SPEC §10.2.1 behavior verified in test or smoke notes.
+- [x] **Service** resource type and SPEC §10.2.1 behavior: done in 3.6a.
 
 **Phase 3.6 review gate:** DoD above; maintainer sign-off; optional note on **external language repo** timeline (post–3.6).
 
@@ -294,14 +312,15 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 | `shell` + `tools` | **Phase 2 v1** complete (QEMU smoke) |
 | `molt` + `chitin-net` | **Phase 3 v1 signed off** |
 | **Phase 3.5** | Merged (PR #1) |
-| **Phase 3.5.1** | Implemented, smokes pass; waiting for maintainer review |
-| **Phase 3.6** | **Design recorded** — after 3.5 gate |
+| **Phase 3.5.1** | Merged (PR #2) |
+| **Phase 3.6a** | Implemented, smokes pass; waiting for maintainer review |
+| **Phase 3.6b** | Design recorded — after the 3.6a review |
 | Scripts / kernel | New smoke scripts as tracks land |
-| `libc` binary score | **10%** (2 of 20) |
+| `libc` binary score | **9.5%** (2 of 21) |
 
 ---
 
 ## Active sprint (design updated — implementation gated)
 
-1. Maintainer reviews Phase 3.5.1 → **`approved — start Phase 3.6`**
+1. Maintainer reviews Phase 3.6a → start 3.6b
 2. Phase 4+ after Phase 3.6 review + **`approved — start Phase 4`**

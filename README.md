@@ -124,6 +124,7 @@ Smoke tests (WSL; each script should exit **0**):
 ./scripts/qemu-smoke-phase35-molt.sh   # molt over HTTPS (needs openssl, python3)
 ./scripts/qemu-smoke-phase35-disk.sh   # ext4 root disk
 ./scripts/qemu-smoke-phase351.sh       # Ctrl-C, ps, editing, reboot, poweroff
+./scripts/qemu-smoke-phase36a.sh       # supervised services
 ./scripts/test-host.sh && ./scripts/test-molt.sh   # fast checks without QEMU
 ```
 
@@ -184,12 +185,17 @@ Frozen baseline **boot + basic skeleton** — not a daily-driver / wide CLI.
 
 **Constraints:** Rust-first; `libc` only in `init` + `chitin-net`.
 
-### Phase 3.5.1 — Usability *(implemented 2027-01-01, in review)*
+### Phase 3.5.1 — Usability *(merged 2027-01-01)*
 
 - [x] `poweroff`, `reboot` with a clean disk
 - [x] Ctrl-C, line editing and history
 - [x] `ps` objects, `kill`, `ps | filter name == "x" | kill`
 - [x] `mv` across file systems
+
+### Phase 3.6 — Services, then language
+
+- [x] 3.6a: supervised services, `service list | filter state == "failed" | show` (`docs/services.md`, in review)
+- [ ] 3.6b: `fn`, `import`, `.kit` modules
 
 ### Phase 4 — Graphics foundation
 
