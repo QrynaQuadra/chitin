@@ -4,19 +4,29 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, ChildStdout, Stdio};
+use std::rc::Rc;
 use std::thread;
 
 use crate::builtins;
 use crate::ir::{parse_jsonl, Envelope};
+use crate::kit::{stack_position, Callable, Scope};
 use crate::object::{by_index, from_path, render, Style};
-use crate::parse::{self, Command, Part, Pipeline, Source, Stmt, StmtKind};
+use crate::parse::{self, Command, Expr, Part, Pipeline, Source, Stmt, StmtKind};
 use crate::term::{interrupted, Terminal};
 use crate::value::Value;
 
 #[derive(Default)]
 pub struct Shell {
-    /// One flat scope: `let` inside a block updates the same variable.
-    pub vars: HashMap<String, Value>,
+    /// Blocks have no scope of their own: `let` inside one updates the same variable.
+    pub scope: Rc<Scope>,
+    /// Parameters and variables of the running function; it can read `scope` but not change it.
+    pub locals: Option<HashMap<String, Value>>,
+    /// Kits loaded so far, by full path.
+    pub kits: HashMap<PathBuf, Rc<Scope>>,
+    /// Kits that are being loaded, to find circular imports.
+    pub loading: Vec<PathBuf>,
+    /// Stack address at the start of `run`.
+    pub stack: usize,
     /// `$last`: the objects printed most recently, so `open 2` means the second line on screen.
     pub last: Vec<Envelope>,
     picked: Option<Vec<Envelope>>,
@@ -31,6 +41,8 @@ pub enum Stop {
     Exit(i32),
     /// Ctrl-C in the interactive shell.
     Interrupted,
+    /// `return`, on its way to the call.
+    Return(Option<Value>),
     /// Script error: line (and column for parse errors) plus message.
     Error { line: usize, col: Option<usize>, msg: String, incomplete: bool },
 }
@@ -60,11 +72,13 @@ enum Mode {
     Test,
 }
 
-enum Failure {
+pub enum Failure {
     /// The command failed: report it, set the exit status, go on.
     Command(i32, String),
     /// The script itself is wrong: stop it.
     Fatal(String),
+    /// From inside a function, with its own line.
+    Stop(Stop),
     Exit(i32),
     Interrupted,
 }
@@ -81,7 +95,8 @@ fn failed<T>(msg: impl Into<String>) -> Result<T, Failure> {
 
 impl Shell {
     pub fn run(&mut self, src: &str) -> Result<(), Stop> {
-        let mut names = self.vars.keys().cloned().collect();
+        self.stack = stack_position();
+        let mut names = self.scope.vars.keys().chain(self.scope.kits.keys()).cloned().collect();
         let program = parse::parse(src, &mut names).map_err(|e| Stop::Error {
             line: e.line,
             col: Some(e.col),
@@ -91,7 +106,20 @@ impl Shell {
         self.block(&program)
     }
 
-    fn block(&mut self, stmts: &[Stmt]) -> Result<(), Stop> {
+    pub fn var(&self, name: &str) -> Option<&Value> {
+        let local = self.locals.as_ref().and_then(|locals| locals.get(name));
+        local.or_else(|| self.scope.vars.get(name))
+    }
+
+    fn set_var(&mut self, name: &str, value: Value) {
+        let vars = match &mut self.locals {
+            Some(locals) => locals,
+            None => &mut Rc::make_mut(&mut self.scope).vars,
+        };
+        vars.insert(name.into(), value);
+    }
+
+    pub fn block(&mut self, stmts: &[Stmt]) -> Result<(), Stop> {
         // Checked here so that `while (true) { }` ends too.
         if interrupted() {
             return Err(Stop::Interrupted);
@@ -101,6 +129,7 @@ impl Shell {
 
     fn stmt(&mut self, stmt: &Stmt) -> Result<(), Stop> {
         let stop = |f: Failure| match f {
+            Failure::Stop(stop) => stop,
             Failure::Exit(code) => Stop::Exit(code),
             Failure::Interrupted => Stop::Interrupted,
             Failure::Command(_, msg) | Failure::Fatal(msg) => {
@@ -113,7 +142,18 @@ impl Shell {
             }
             StmtKind::Let(name, source) => {
                 let value = self.source(source).map_err(stop)?;
-                self.vars.insert(name.clone(), value);
+                self.set_var(name, value);
+            }
+            StmtKind::Fn(name, f) => self.define(name, Callable::Fn(f.clone())),
+            StmtKind::Object(name, t) => self.define(name, Callable::Object(t.clone())),
+            StmtKind::Import(target) => self.import(target).map_err(stop)?,
+            StmtKind::Export(inner) => {
+                self.export(inner).map_err(|e| stop(e.into()))?;
+                self.stmt(inner)?;
+            }
+            StmtKind::Return(source) => {
+                let value = source.as_ref().map(|s| self.source(s)).transpose().map_err(stop)?;
+                return Err(Stop::Return(value));
             }
             StmtKind::If(cond, then, otherwise) => {
                 let hit = self.test(cond).map_err(stop)?;
@@ -131,7 +171,7 @@ impl Shell {
                     v => return Err(stop(format!("for: cannot loop over {}", v.type_name()).into())),
                 };
                 for item in items {
-                    self.vars.insert(name.clone(), item);
+                    self.set_var(name, item);
                     self.block(body)?;
                 }
             }
@@ -141,7 +181,7 @@ impl Shell {
 
     fn source(&mut self, source: &Source) -> Result<Value, Failure> {
         let pipe = match source {
-            Source::Expr(e) => return Ok(self.eval(e, None)?),
+            Source::Expr(e) => return self.eval(e, None),
             Source::Pipe(p) => p,
         };
         Ok(match self.pipeline(pipe, Mode::Capture)? {
@@ -154,7 +194,12 @@ impl Shell {
     /// A command is true when it succeeds, an object pipeline when it also finds something.
     fn test(&mut self, source: &Source) -> Result<bool, Failure> {
         let pipe = match source {
-            Source::Expr(e) => return Ok(self.eval(e, None)?.truthy()?),
+            Source::Expr(e) => {
+                let status = self.status;
+                let hit = self.eval(e, None)?.truthy()?;
+                self.status = status;
+                return Ok(hit);
+            }
             Source::Pipe(p) => p,
         };
         let out = self.pipeline(pipe, Mode::Test)?;
@@ -168,17 +213,63 @@ impl Shell {
         self.picked.as_deref().unwrap_or(&self.last)
     }
 
+    /// Work out the words of one command. This may run functions, so it happens before the
+    /// pipeline starts any program: a nested one would take the terminal from it.
+    fn prepare(&mut self, cmd: &Command, alone: bool) -> Result<Ready, Failure> {
+        let mut ready = Ready::default();
+        for (path, word) in [(&mut ready.stdin, &cmd.stdin), (&mut ready.stdout, &cmd.stdout)] {
+            if let Some(word) = word {
+                *path = Some(self.join(word, None)?);
+            }
+        }
+        if let Some(Expr::Call(kit, name, args)) = &cmd.call {
+            let args = args.iter().map(|a| self.eval(a, None)).collect::<Result<_, _>>()?;
+            ready.start = Some(match self.call(kit.as_deref(), name, args)? {
+                Some(value) => stream_of(value)?,
+                None if alone && ready.stdout.is_none() => Stream::Text(Vec::new()),
+                None => return Err(format!("{name}: returned no value").into()),
+            });
+            return Ok(ready);
+        }
+        if let Some(call) = &cmd.call {
+            // `name(…).field`
+            ready.start = Some(stream_of(self.eval(call, None)?)?);
+            return Ok(ready);
+        }
+        // `$big | show`: a variable holding objects starts a pipeline.
+        if let [word] = cmd.words.as_slice() {
+            if let [Part::Dollar(name)] = word.as_slice() {
+                if let Some(Value::List(items)) = self.var(name) {
+                    let objects = items.iter().map(|v| match v {
+                        Value::Obj(e) => Ok(e.clone()),
+                        v => Err(format!("${name} holds a {}, not objects", v.type_name())),
+                    });
+                    ready.start = Some(objects_of(objects.collect::<Result<_, _>>()?));
+                    return Ok(ready);
+                }
+            }
+        }
+        ready.words = cmd.words.iter().map(|w| self.join(w, None)).collect::<Result<_, _>>()?;
+        Ok(ready)
+    }
+
     fn pipeline(&mut self, commands: &Pipeline, mode: Mode) -> Result<Stream, Failure> {
+        let alone = commands.len() == 1;
+        self.status = 0;
+        let ready = commands.iter().map(|cmd| self.prepare(cmd, alone)).collect::<Result<Vec<_>, _>>()?;
         let mut children: Vec<Child> = Vec::new();
         let mut stream = Stream::Inherit;
         let mut result = Ok(());
         // Set when the last stage is a child whose exit code decides the status.
         let mut wait_last = false;
-        for (i, cmd) in commands.iter().enumerate() {
+        for (i, (cmd, ready)) in commands.iter().zip(ready).enumerate() {
             let last = i + 1 == commands.len();
-            self.status = 0;
+            // A function that starts the pipeline has set the status already.
+            if ready.start.is_none() {
+                self.status = 0;
+            }
             let before = children.len();
-            stream = match self.stage(cmd, stream, commands.len() == 1, last, mode, &mut children) {
+            stream = match self.stage(cmd, ready, stream, alone, last, mode, &mut children) {
                 Ok(next) => next,
                 Err(Failure::Command(code, msg)) => {
                     eprintln!("chitin: {msg}");
@@ -246,56 +337,35 @@ impl Shell {
     fn stage(
         &mut self,
         cmd: &Command,
+        ready: Ready,
         mut input: Stream,
         alone: bool,
         last: bool,
         mode: Mode,
         children: &mut Vec<Child>,
     ) -> Result<Stream, Failure> {
-        // `$big | show`: a variable holding objects starts a pipeline.
-        if let ([word], Stream::Inherit) = (cmd.words.as_slice(), &input) {
-            if let [Part::Dollar(name)] = word.as_slice() {
-                if let Some(Value::List(items)) = self.vars.get(name) {
-                    let objects = items.iter().map(|v| match v {
-                        Value::Obj(e) => Ok(e.clone()),
-                        v => Err(format!("${name} holds a {}, not objects", v.type_name())),
-                    });
-                    let items = objects.collect::<Result<_, _>>()?;
-                    return Ok(Stream::Objects(Listing {
-                        items,
-                        style: Style::Name,
-                        from_session: false,
-                    }));
-                }
-            }
-        }
-
-        let words = cmd
-            .words
-            .iter()
-            .map(|w| self.join(w, None))
-            .collect::<Result<Vec<_>, _>>()?;
-        let (name, args) = (words[0].as_str(), &words[1..]);
-
-        if let Some(path) = &cmd.stdin {
-            let path = self.join(path, None)?;
-            match File::open(&path) {
+        let (name, args) = match ready.words.split_first() {
+            Some((name, args)) => (name.as_str(), args),
+            None => ("", [].as_slice()),
+        };
+        if let Some(path) = &ready.stdin {
+            match File::open(path) {
                 Ok(f) => input = Stream::File(f),
                 Err(e) => return failed(format!("{path}: {e}")),
             }
         }
         let mut target = None;
-        if let Some(path) = &cmd.stdout {
-            let path = self.join(path, None)?;
+        if let Some(path) = &ready.stdout {
             let mut open = OpenOptions::new();
             open.create(true).write(true).append(cmd.append).truncate(!cmd.append);
-            match open.open(&path) {
+            match open.open(path) {
                 Ok(f) => target = Some(f),
                 Err(e) => return failed(format!("{path}: {e}")),
             }
         }
 
         let output = match name {
+            _ if ready.start.is_some() => ready.start.unwrap_or(Stream::Inherit),
             "help" => Stream::Text(builtins::HELP.into()),
             "clear" => Stream::Text(builtins::CLEAR.into()),
             "echo" => Stream::Text((args.join(" ") + "\n").into()),
@@ -429,7 +499,12 @@ impl Shell {
             Some(_) if extra => {
                 return Err(Failure::Fatal(format!("{name}: unexpected text after the condition")));
             }
-            Some(pred) => listing.items = self.select(listing.items, pred)?,
+            Some(pred) => {
+                // Functions in the condition must not change the status.
+                let status = self.status;
+                listing.items = self.select(listing.items, pred)?;
+                self.status = status;
+            }
             None if name == "pick" && !args.is_empty() => match by_index(&listing.items, args) {
                 Some(Ok(items)) => listing.items = items,
                 Some(Err(e)) => return failed(format!("pick: {e}")),
@@ -485,6 +560,37 @@ impl Shell {
             from_session: false,
         })
     }
+}
+
+/// One command of a pipeline with its words worked out.
+#[derive(Default)]
+struct Ready {
+    words: Vec<String>,
+    stdin: Option<String>,
+    stdout: Option<String>,
+    /// In place of words: objects or text from a variable or function.
+    start: Option<Stream>,
+}
+
+fn objects_of(items: Vec<Envelope>) -> Stream {
+    Stream::Objects(Listing { items, style: Style::Name, from_session: false })
+}
+
+/// A returned value as pipeline input: objects stay objects, the rest is one line per item.
+fn stream_of(value: Value) -> Result<Stream, String> {
+    let items = match value {
+        Value::List(items) => items,
+        value => vec![value],
+    };
+    if items.iter().all(|v| matches!(v, Value::Obj(_))) {
+        let objects = items.into_iter().filter_map(|v| match v {
+            Value::Obj(e) => Some(e),
+            _ => None,
+        });
+        return Ok(objects_of(objects.collect()));
+    }
+    let lines = items.iter().map(|v| Ok(v.text()? + "\n"));
+    Ok(Stream::Text(lines.collect::<Result<String, String>>()?.into()))
 }
 
 /// Exit status of a command that Ctrl-C ended (128 + SIGINT).

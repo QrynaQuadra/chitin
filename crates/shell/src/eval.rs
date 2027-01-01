@@ -2,14 +2,14 @@
 
 use std::cmp::Ordering;
 
-use crate::exec::Shell;
+use crate::exec::{Failure, Shell};
 use crate::ir::Envelope;
 use crate::parse::{Expr, Op, Part};
 use crate::value::Value;
 
 impl Shell {
     /// `row` is the object a `filter` predicate is tested on; its fields win over variables.
-    pub fn eval(&self, e: &Expr, row: Option<&Envelope>) -> Result<Value, String> {
+    pub fn eval(&mut self, e: &Expr, row: Option<&Envelope>) -> Result<Value, Failure> {
         Ok(match e {
             Expr::Int(n) => Value::Int(*n),
             Expr::Bool(b) => Value::Bool(*b),
@@ -21,19 +21,30 @@ impl Shell {
                 items
                     .iter()
                     .map(|(k, v)| Ok((k.clone(), self.eval(v, row)?)))
-                    .collect::<Result<_, String>>()?,
+                    .collect::<Result<_, Failure>>()?,
             ),
-            Expr::Name(name) => match row.and_then(|r| r.fields.get(name)).or(self.vars.get(name)) {
+            Expr::Name(name) => match row.and_then(|r| r.fields.get(name)).or(self.var(name)) {
                 Some(v) => v.clone(),
                 None if row.is_some() => {
-                    return Err(format!("no field or variable '{name}' (quote it if it is text)"));
+                    return Err(format!("no field or variable '{name}' (quote it if it is text)").into());
                 }
-                None => return Err(format!("undefined variable '{name}'")),
+                None => return Err(format!("undefined variable '{name}'").into()),
             },
             Expr::Dollar(name) => self
                 .dollar(name)
                 .ok_or_else(|| format!("undefined variable '${name}'"))?,
-            Expr::Field(base, field) => member(self.eval(base, row)?, field)?,
+            Expr::Call(kit, name, args) => {
+                let args = args.iter().map(|a| self.eval(a, row)).collect::<Result<_, _>>()?;
+                match self.call(kit.as_deref(), name, args)? {
+                    Some(value) => value,
+                    None => return Err(format!("{name}: returned no value").into()),
+                }
+            }
+            Expr::Field(base, field) => if let Some(constant) = self.constant(base, field, row) {
+                constant?
+            } else {
+                member(self.eval(base, row)?, field)?
+            },
             Expr::Index(base, index) => match (self.eval(base, row)?, self.eval(index, row)?) {
                 (Value::List(items), Value::Int(n)) => usize::try_from(n)
                     .ok()
@@ -43,13 +54,13 @@ impl Shell {
                 (base, Value::Str(key)) => member(base, &key)?,
                 (base, index) => {
                     let (b, i) = (base.type_name(), index.type_name());
-                    return Err(format!("cannot index {b} with {i}"));
+                    return Err(format!("cannot index {b} with {i}").into());
                 }
             },
             Expr::Not(e) => Value::Bool(!self.eval(e, row)?.truthy()?),
             Expr::Neg(e) => match self.eval(e, row)? {
-                Value::Int(n) => Value::Int(n.checked_neg().ok_or("number overflow")?),
-                v => return Err(format!("cannot negate {}", v.type_name())),
+                Value::Int(n) => Value::Int(n.checked_neg().ok_or_else(|| "number overflow".to_string())?),
+                v => return Err(format!("cannot negate {}", v.type_name()).into()),
             },
             Expr::Bin(Op::And, a, b) => {
                 Value::Bool(self.eval(a, row)?.truthy()? && self.eval(b, row)?.truthy()?)
@@ -61,6 +72,17 @@ impl Shell {
         })
     }
 
+    /// `kit.name`, unless a field or variable has the kit's name.
+    fn constant(&self, base: &Expr, name: &str, row: Option<&Envelope>) -> Option<Result<Value, String>> {
+        let Expr::Name(kit) = base else {
+            return None;
+        };
+        if row.is_some_and(|r| r.fields.contains_key(kit)) || self.var(kit).is_some() {
+            return None;
+        }
+        self.scope.constant(kit, name)
+    }
+
     /// `$name`: session list, script variable, then environment.
     fn dollar(&self, name: &str) -> Option<Value> {
         let objects = |list: &[Envelope]| Value::List(list.iter().cloned().map(Value::Obj).collect());
@@ -68,14 +90,13 @@ impl Shell {
             "last" => Some(objects(&self.last)),
             "pick" => Some(objects(self.selection())),
             _ => self
-                .vars
-                .get(name)
+                .var(name)
                 .cloned()
                 .or_else(|| std::env::var(name).ok().map(Value::Str)),
         }
     }
 
-    pub fn join(&self, parts: &[Part], row: Option<&Envelope>) -> Result<String, String> {
+    pub fn join(&mut self, parts: &[Part], row: Option<&Envelope>) -> Result<String, Failure> {
         let mut out = String::new();
         for part in parts {
             match part {
@@ -118,6 +139,7 @@ fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
             .map(Value::Int)
             .ok_or_else(|| "number overflow".into()),
             (Value::Str(x), Value::Str(y)) if op == Op::Add => Ok(Value::Str(format!("{x}{y}"))),
+            (Value::List(x), Value::List(y)) if op == Op::Add => Ok(Value::List([&x[..], y].concat())),
             _ => Err(mismatch()),
         };
     }

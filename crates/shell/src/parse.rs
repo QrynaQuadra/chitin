@@ -4,6 +4,7 @@
 //! expression (`filter size > 1024`), so the tokens depend on the context.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Part {
@@ -44,11 +45,15 @@ pub enum Expr {
     Index(Box<Expr>, Box<Expr>),
     Not(Box<Expr>),
     Neg(Box<Expr>),
+    /// `name(…)` or `kit.name(…)`
+    Call(Option<String>, String, Vec<Expr>),
     Bin(Op, Box<Expr>, Box<Expr>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Command {
+    /// `name(…)` in place of words: the returned value starts the pipeline.
+    pub call: Option<Expr>,
     pub words: Vec<Word>,
     /// Predicate of `filter <expr>` and `pick where <expr>`.
     pub pred: Option<Expr>,
@@ -72,6 +77,24 @@ pub enum StmtKind {
     While(Source, Vec<Stmt>),
     For(String, Source, Vec<Stmt>),
     Pipe(Pipeline),
+    Fn(String, Rc<Function>),
+    Object(String, Rc<Template>),
+    Return(Option<Source>),
+    /// A kit's name, or a path that ends in `.kit`.
+    Import(String),
+    Export(Box<Stmt>),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Function {
+    pub params: Vec<String>,
+    pub body: Vec<Stmt>,
+}
+
+/// Field names with their type names. Resource objects have a `ref`, data objects do not.
+#[derive(Debug, PartialEq)]
+pub struct Template {
+    pub fields: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -94,7 +117,13 @@ type Res<T> = Result<T, ParseError>;
 /// Blocks, parentheses and operators recurse; PID 1's shell must not overflow its stack.
 const MAX_DEPTH: usize = 300;
 
-/// Parse a program. `vars` holds the variables known so far and gains new ones:
+/// `text` for both `text` and `lib/text.kit`.
+pub fn kit_name(target: &str) -> &str {
+    let file = target.rsplit('/').next().unwrap_or(target);
+    file.strip_suffix(".kit").unwrap_or(file)
+}
+
+/// Parse a program. `vars` holds the variables and kits known so far and gains new ones:
 /// `let x = name …` is an expression when `name` is a variable, else a pipeline.
 pub fn parse(src: &str, vars: &mut HashSet<String>) -> Res<Vec<Stmt>> {
     let mut p = Parser {
@@ -104,6 +133,7 @@ pub fn parse(src: &str, vars: &mut HashSet<String>) -> Res<Vec<Stmt>> {
         blocks: 0,
         brackets: 0,
         depth: 0,
+        in_fn: false,
         stop: None,
     };
     p.stmts()
@@ -117,6 +147,7 @@ struct Parser<'a> {
     /// Inside ( [ or { of an expression newlines are plain whitespace.
     brackets: usize,
     depth: usize,
+    in_fn: bool,
     /// Ends a pipeline used as a header: `)` of if/while, `{` of for.
     stop: Option<char>,
 }
@@ -296,14 +327,140 @@ impl Parser<'_> {
             self.vars.insert(name.clone());
             return Ok(StmtKind::For(name, list, self.block()?));
         }
-        for word in ["fn", "import"] {
-            let start = self.pos;
-            if self.keyword(word) && self.peek() == Some(' ') {
-                return self.err(format!("'{word}' is not available before Phase 3.6"));
+        if self.keyword("return") {
+            if !self.in_fn {
+                return self.err("return: only inside fn");
             }
-            self.pos = start;
+            self.blanks();
+            return Ok(StmtKind::Return(match self.peek() {
+                None | Some('\n' | ';' | '}') => None,
+                _ => Some(self.source()?),
+            }));
         }
-        Ok(StmtKind::Pipe(self.pipeline()?))
+        match self.definition()? {
+            Some(kind) => Ok(kind),
+            None => Ok(StmtKind::Pipe(self.pipeline()?)),
+        }
+    }
+
+    /// `fn`, `object`, `import` and `export`.
+    fn definition(&mut self) -> Res<Option<StmtKind>> {
+        let start = self.pos;
+        let word = self.name().unwrap_or_default();
+        let known = matches!(word.as_str(), "fn" | "object" | "import" | "export");
+        if !known || !matches!(self.peek(), Some(' ' | '\t')) {
+            self.pos = start;
+            return Ok(None);
+        }
+        if self.blocks > 0 {
+            return self.err(format!("{word}: only at the top level"));
+        }
+        self.blanks();
+        Ok(Some(match word.as_str() {
+            "fn" => self.function()?,
+            "object" => self.object()?,
+            "import" => self.import()?,
+            _ => {
+                let line = self.line();
+                StmtKind::Export(Box::new(Stmt { line, kind: self.stmt()? }))
+            }
+        }))
+    }
+
+    fn function(&mut self) -> Res<StmtKind> {
+        let Some(name) = self.name() else {
+            return self.err("fn: expected a name");
+        };
+        if self.peek() != Some('(') {
+            return self.err(format!("fn: expected '(' right after '{name}'"));
+        }
+        let params = self.items(')', |p| match p.name() {
+            Some(param) => Ok(param),
+            None => p.err("fn: expected a parameter name"),
+        })?;
+        if let Some(twice) = params.iter().enumerate().find(|(i, p)| params[..*i].contains(p)) {
+            return self.err(format!("fn: parameter '{}' appears twice", twice.1));
+        }
+        // Names made inside stay inside.
+        let outer = self.vars.clone();
+        self.vars.extend(params.iter().cloned());
+        self.in_fn = true;
+        let body = self.block()?;
+        self.in_fn = false;
+        *self.vars = outer;
+        Ok(StmtKind::Fn(name, Rc::new(Function { params, body })))
+    }
+
+    fn object(&mut self) -> Res<StmtKind> {
+        let resource = match self.name().as_deref() {
+            Some("data") => false,
+            Some("resource") => true,
+            _ => return self.err("object: expected 'data' or 'resource'"),
+        };
+        self.blanks();
+        // Kinds from the system are lower case, so a template can never pass for one of them.
+        let name = match self.name() {
+            Some(name) if name.starts_with(|c: char| c.is_ascii_uppercase()) => name,
+            _ => return self.err("object: expected a name with a capital first letter"),
+        };
+        self.blanks();
+        if self.peek() != Some('{') {
+            return self.err("object: expected '{'");
+        }
+        let fields: Vec<(String, String)> = self.items('}', |p| {
+            let Some(field) = p.name() else {
+                return p.err("object: expected a field name");
+            };
+            p.blanks();
+            p.expect(':')?;
+            p.blanks();
+            match p.name() {
+                Some(t) if matches!(t.as_str(), "String" | "Int" | "Bool") => Ok((field, t)),
+                _ => p.err("object: a field is String, Int or Bool"),
+            }
+        })?;
+        if let Some(twice) = fields.iter().enumerate().find(|(i, f)| fields[..*i].iter().any(|g| g.0 == f.0)) {
+            return self.err(format!("object: field '{}' appears twice", twice.1.0));
+        }
+        match fields.iter().find(|f| f.0 == "ref") {
+            Some((_, t)) if resource && t == "String" => {}
+            None if !resource => {}
+            _ if resource => return self.err("object: a resource needs the field ref: String"),
+            _ => return self.err("object: 'ref' belongs to resource objects"),
+        }
+        Ok(StmtKind::Object(name, Rc::new(Template { fields })))
+    }
+
+    fn import(&mut self) -> Res<StmtKind> {
+        let target = match self.peek() {
+            Some('"') => match self.double_quoted()?.as_slice() {
+                [Part::Lit(path)] if path.ends_with(".kit") => path.clone(),
+                _ => return self.err("import: a path must be plain text that ends in .kit"),
+            },
+            _ => match self.name() {
+                Some(name) => name,
+                None => return self.err("import: expected a kit name or a \"path/to/x.kit\""),
+            },
+        };
+        let name = kit_name(&target);
+        if !name.starts_with(is_name_start) || !name.chars().all(is_name_char) {
+            return self.err(format!("import: '{name}' cannot be used as a name"));
+        }
+        self.vars.insert(name.into());
+        Ok(StmtKind::Import(target))
+    }
+
+    /// `name(` or `kit.name(` without spaces.
+    fn at_call(&mut self) -> bool {
+        let start = self.pos;
+        let first = self.name();
+        let mut hit = first.is_some_and(|n| !matches!(n.as_str(), "not" | "true" | "false"));
+        if hit && self.eat('.') {
+            hit = self.name().is_some();
+        }
+        hit &= self.peek() == Some('(');
+        self.pos = start;
+        hit
     }
 
     fn if_rest(&mut self) -> Res<StmtKind> {
@@ -343,6 +500,15 @@ impl Parser<'_> {
     fn source(&mut self) -> Res<Source> {
         self.blanks();
         let start = self.pos;
+        if self.at_call() {
+            let value = self.expr()?;
+            self.blanks();
+            if self.peek() != Some('|') {
+                return Ok(Source::Expr(value));
+            }
+            self.pos = start;
+            return Ok(Source::Pipe(self.pipeline()?));
+        }
         let is_expr = match self.peek() {
             None => return self.err("expected a value or a command"),
             Some('"' | '\'' | '[' | '(' | '$') => true,
@@ -365,7 +531,9 @@ impl Parser<'_> {
     // --- commands ---
 
     fn pipeline(&mut self) -> Res<Pipeline> {
-        let mut out = vec![self.command()?];
+        self.blanks();
+        let call = if self.at_call() { Some(self.unary()?) } else { None };
+        let mut out = vec![self.command(call)?];
         while self.eat('|') {
             // A pipeline may continue on the next line after `|`.
             loop {
@@ -374,13 +542,16 @@ impl Parser<'_> {
                     break;
                 }
             }
-            out.push(self.command()?);
+            if self.at_call() {
+                return self.err("a function can only start a pipeline");
+            }
+            out.push(self.command(None)?);
         }
         Ok(out)
     }
 
-    fn command(&mut self) -> Res<Command> {
-        let mut cmd = Command::default();
+    fn command(&mut self, call: Option<Expr>) -> Res<Command> {
+        let mut cmd = Command { call, ..Command::default() };
         loop {
             self.blanks();
             match self.peek() {
@@ -397,6 +568,9 @@ impl Parser<'_> {
                     cmd.append = self.eat('>');
                     cmd.stdout = Some(self.redirect_path()?);
                     continue;
+                }
+                Some(c) if cmd.call.is_some() => {
+                    return self.err(format!("unexpected '{c}' after a function call"));
                 }
                 _ => {}
             }
@@ -427,7 +601,7 @@ impl Parser<'_> {
                 cmd.pred = Some(self.expr()?);
             }
         }
-        if cmd.words.is_empty() {
+        if cmd.words.is_empty() && cmd.call.is_none() {
             return self.err("missing command");
         }
         Ok(cmd)
@@ -611,6 +785,16 @@ impl Parser<'_> {
                 self.brackets -= 1;
                 self.expect(']')?;
                 e = Expr::Index(Box::new(e), Box::new(i));
+            } else if self.peek() == Some('(') {
+                let (kit, name) = match e {
+                    Expr::Name(name) => (None, name),
+                    Expr::Field(base, name) => match *base {
+                        Expr::Name(kit) => (Some(kit), name),
+                        _ => return self.err("only name(…) and kit.name(…) can be called"),
+                    },
+                    _ => return self.err("only name(…) and kit.name(…) can be called"),
+                };
+                e = Expr::Call(kit, name, self.items(')', Self::expr)?);
             } else {
                 return Ok(e);
             }

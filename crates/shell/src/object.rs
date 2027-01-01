@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::exec::Shell;
+use crate::exec::{Failure, Shell};
 use crate::ir::Envelope;
 use crate::parse::Expr;
 use crate::value::Value;
@@ -46,6 +46,16 @@ fn line(e: &Envelope, style: Style) -> String {
         ("service", _) => {
             format!("{name:<16} {:<10} {:>7} {}", text("state"), text("pid"), text("command"))
         }
+        // Objects of a template. Only the reference of a resource leaves the shell.
+        (kind, style) if kind.starts_with(|c: char| c.is_ascii_uppercase()) => {
+            match e.fields.get("ref") {
+                Some(reference) if style != Style::Table => reference.text().unwrap_or_default(),
+                _ => {
+                    let all = e.fields.keys().map(|key| format!("{key}={}", text(key)));
+                    all.collect::<Vec<_>>().join("\t")
+                }
+            }
+        }
         (_, Style::Name) => name,
         (_, Style::Long) => format!("{} {:>8} {name}", text("mode"), text("size")),
         (_, Style::Path) => text("path"),
@@ -54,7 +64,7 @@ fn line(e: &Envelope, style: Style) -> String {
 }
 
 impl Shell {
-    pub fn select(&self, items: Vec<Envelope>, pred: &Expr) -> Result<Vec<Envelope>, String> {
+    pub fn select(&mut self, items: Vec<Envelope>, pred: &Expr) -> Result<Vec<Envelope>, Failure> {
         let mut out = Vec::new();
         for e in items {
             if self.eval(pred, Some(&e))?.truthy()? {

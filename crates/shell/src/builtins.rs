@@ -19,6 +19,8 @@ Object shell:
 
 Scripts (.chi): let x = ls /bin | filter size > 1MB
   if (cond) { } else { }   while (cond) { }   for x in list { }
+  fn twice(n) { return n * 2 }   echo ${twice(4)}
+  import fs       Load a kit, then: fs.files(\"/bin\") | show
 
 Keys: arrows, Home/End, Ctrl-A/E/U/K/W/L; Up/Down history; Ctrl-C stops a command.
 
