@@ -3,10 +3,11 @@ use std::mem;
 
 use libc::{
     ifreq, ioctl, socket, sockaddr, sockaddr_in, AF_INET, IFF_UP, SIOCGIFFLAGS, SIOCSIFADDR,
-    SIOCSIFFLAGS, SIOCSIFNETMASK, SOCK_DGRAM,
+    SIOCADDRT, SIOCSIFFLAGS, SIOCSIFNETMASK, SOCK_DGRAM,
 };
 
-fn parse_ipv4_be(s: &str) -> Result<u32, String> {
+/// Address in network byte order, as `s_addr` stores it.
+fn parse_ipv4(s: &str) -> Result<u32, String> {
     let parts: Vec<_> = s.split('.').collect();
     if parts.len() != 4 {
         return Err(format!("chitin-net: invalid address '{s}'"));
@@ -17,7 +18,7 @@ fn parse_ipv4_be(s: &str) -> Result<u32, String> {
             .parse()
             .map_err(|_| format!("chitin-net: invalid address '{s}'"))?;
     }
-    Ok(u32::from_be_bytes(octets))
+    Ok(u32::from_ne_bytes(octets))
 }
 
 fn ifr_name(name: &str) -> Result<[c_char; libc::IFNAMSIZ as usize], String> {
@@ -80,14 +81,14 @@ fn bring_up(fd: i32, ifr: &mut ifreq) -> Result<(), String> {
     Ok(())
 }
 
-pub fn set_ipv4(ifname: &str, addr: &str, netmask: &str, set_netmask: bool) -> Result<(), String> {
+pub fn set_ipv4(ifname: &str, addr: &str, netmask: &str) -> Result<(), String> {
     let fd = unsafe { socket(AF_INET, SOCK_DGRAM, 0) };
     if fd < 0 {
         return Err("chitin-net: socket() failed".into());
     }
 
-    let ip = parse_ipv4_be(addr)?;
-    let mask = parse_ipv4_be(netmask)?;
+    let ip = parse_ipv4(addr)?;
+    let mask = parse_ipv4(netmask)?;
 
     let mut ifr: ifreq = unsafe { mem::zeroed() };
     ifr.ifr_name = ifr_name(ifname)?;
@@ -98,12 +99,49 @@ pub fn set_ipv4(ifname: &str, addr: &str, netmask: &str, set_netmask: bool) -> R
     set_if_addr(fd, &mut ifr, ip)
         .map_err(|e| format!("chitin-net: SIOCSIFADDR on {ifname}: {e}"))?;
 
-    if set_netmask {
-        ifr.ifr_name = ifr_name(ifname)?;
-        set_if_netmask(fd, &mut ifr, mask)
-            .map_err(|e| format!("chitin-net: SIOCSIFNETMASK on {ifname}: {e}"))?;
-    }
+    ifr.ifr_name = ifr_name(ifname)?;
+    set_if_netmask(fd, &mut ifr, mask)
+        .map_err(|e| format!("chitin-net: SIOCSIFNETMASK on {ifname}: {e}"))?;
 
     unsafe { libc::close(fd) };
     Ok(())
+}
+
+pub fn add_default_route(gateway: &str) -> Result<(), String> {
+    let address = |s_addr: u32| -> sockaddr {
+        let mut sin: sockaddr_in = unsafe { mem::zeroed() };
+        sin.sin_family = AF_INET as libc::sa_family_t;
+        sin.sin_addr.s_addr = s_addr;
+        // Both are 16-byte C structs with the same family field.
+        unsafe { mem::transmute(sin) }
+    };
+    let mut route: libc::rtentry = unsafe { mem::zeroed() };
+    route.rt_dst = address(0);
+    route.rt_genmask = address(0);
+    route.rt_gateway = address(parse_ipv4(gateway)?);
+    route.rt_flags = (libc::RTF_UP | libc::RTF_GATEWAY) as _;
+
+    let fd = unsafe { socket(AF_INET, SOCK_DGRAM, 0) };
+    if fd < 0 {
+        return Err("chitin-net: socket() failed".into());
+    }
+    let failed = unsafe { ioctl(fd, SIOCADDRT as libc::Ioctl, &route) } < 0;
+    let e = std::io::Error::last_os_error();
+    unsafe { libc::close(fd) };
+    if failed && e.raw_os_error() != Some(libc::EEXIST) {
+        return Err(format!("chitin-net: default route via {gateway}: {e}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_are_in_network_order() {
+        assert_eq!(parse_ipv4("10.0.2.15").unwrap().to_ne_bytes(), [10, 0, 2, 15]);
+        assert!(parse_ipv4("10.0.2").is_err());
+        assert!(parse_ipv4("10.0.2.256").is_err());
+    }
 }

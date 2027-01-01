@@ -4,7 +4,7 @@ use std::io::Read;
 
 const MOUNT_POINT: &str = "/mnt";
 
-pub fn maybe_switch_root(mount_fs: fn(&str, &str, &str)) {
+pub fn maybe_switch_root(mount_fs: fn(&str, &str, &str) -> bool) {
     if !on_initramfs() {
         return;
     }
@@ -14,7 +14,10 @@ pub fn maybe_switch_root(mount_fs: fn(&str, &str, &str)) {
 
     println!("[ INFO ] Switching root to {root_dev} ...");
     let _ = fs::create_dir_all(MOUNT_POINT);
-    mount_fs(&root_dev, MOUNT_POINT, "ext4");
+    if !mount_fs(&root_dev, MOUNT_POINT, "ext4") {
+        eprintln!("[ WARN ] No root disk; staying on the initramfs");
+        return;
+    }
 
     mount_fs("proc", &format!("{MOUNT_POINT}/proc"), "proc");
     mount_fs("sysfs", &format!("{MOUNT_POINT}/sys"), "sysfs");

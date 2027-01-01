@@ -4,6 +4,7 @@ pub struct NetworkConfig {
     pub ethernet_if: String,
     pub address: String,
     pub netmask: String,
+    pub gateway: String,
 }
 
 pub fn load(path: &str) -> Result<NetworkConfig, String> {
@@ -30,6 +31,7 @@ pub fn load(path: &str) -> Result<NetworkConfig, String> {
             ("ethernet", "interface") => cfg.ethernet_if = val.to_string(),
             ("ethernet", "address") => cfg.address = val.to_string(),
             ("ethernet", "netmask") => cfg.netmask = val.to_string(),
+            ("ethernet", "gateway") => cfg.gateway = val.to_string(),
             _ => {}
         }
     }
