@@ -12,7 +12,7 @@
 
 Chitin OS is a **Linux distribution**, not a throwaway experiment. The long-term goal is an installable system you can use daily: networking, users, services, packages, and eventually a **graphical environment** with applications and settings.
 
-The codebase today delivers **Phases 1–3 v1** — boot, minimal console, local **`molt`**, and static networking — as a **boot + basic skeleton**. **Phase 3.5** (design recorded; implementation gated) adds console breadth, **object-oriented shell** (IR + `open`/`pick`), **`.chsh` scripting**, and **`molt` v2** with an HTTPS package index. Long-term direction: **tough, lightweight, and understandable**, like biological chitin over the kernel.
+The codebase today delivers **Phases 1–3 v1** — boot, minimal console, local **`molt`**, and static networking — as a **boot + basic skeleton**. **Phase 3.5** (in progress) adds console breadth, **object-oriented shell** (IR + `open`/`pick`), **`.chi` scripting**, and **`molt` v2** with an HTTPS package index. Long-term direction: **tough, lightweight, and understandable**, like biological chitin over the kernel.
 
 ### Core Principles
 
@@ -67,7 +67,7 @@ Long-term stack (distro + GUI):
 | `init`           | **Tested**  | Phase 1 + `switch_root` + boot `services.toml` |
 | `shell` + `tools`| **Tested**  | Phase 2 v1 (2026-12-13) |
 | `molt` + net     | **Signed off** | Phase 3 v1 milestone (2026-12-13); not wide-CLI beta |
-| **Phase 3.5**    | **Design** | Object shell, `.chsh`, `molt` v2 + VPS — see `PLAN.md` (code after approval) |
+| **Phase 3.5**    | **In progress** | Tracks A/B: Tier-1 tools + object shell; `.chi` / `molt` v2 — `PLAN.md` |
 | initramfs + QEMU | **Tested**  | `build-all.sh`; user **e1000** + `netdev user` in `qemu-run.sh` |
 | GUI / desktop    | Planned     | Phase 4–5 (after Phase 3.5 review) |
 
@@ -89,7 +89,9 @@ chitin/
 └── scripts/           # musl build, initramfs, kernel, QEMU (WSL2)
 ```
 
-See **`PLAN.md`** for the phase checklist through **Phase 3.5** (tracks A–D). Detailed architecture lives in maintainer-local gitignored **`SPEC.md`** (Envelope IR, `.chsh` / `.kit`, `molt` v2).
+See **`PLAN.md`** for the phase checklist through **Phase 3.5** (tracks A–D). Detailed architecture lives in maintainer-local gitignored **`SPEC.md`** (Envelope IR, `.chi` / `.kit`, `molt` v2).
+
+**Phase 3.5 north star:** `ls | filter size > 1024 | show` (interactive shell and future `.chi` scripts).
 
 ## Building
 
@@ -167,7 +169,7 @@ Frozen baseline **boot + basic skeleton** — not a daily-driver / wide CLI.
 | Track | Focus |
 | ----- | ----- |
 | **A ∥ B** | Tier-1 **`tools`** (`cp`, `mv`, `wc`, `grep`, `head`, `tail`, `find`, …) **parallel with** shell **Envelope IR**, verbs (`open`, `pick`, `focus`, `filter`, `show`), **object pipe** |
-| **C** | **`.chsh`** scripts (`#!/bin/chitin-sh`), `let` / `if` / `while` / `for` |
+| **C** | **`.chi`** scripts (`#!/bin/chitin-sh`); data via **embedded pipelines only** (`let x = ls … \| filter …`) |
 | **D** | **`molt` v2** (`install`, `remove`, `list`, `upgrade`, `sync`, `inspect`; `shed` alias), HTTPS **`index.json`** + `.molt` artifacts, interactive **`molt install <pkg>`** TUI (`crossterm`) |
 
 **Deferred to Phase 3.6:** `fn` and **`.kit`** module import.

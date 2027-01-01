@@ -1,16 +1,28 @@
 use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 use crate::builtins::{run_builtin, BuiltinResult};
+use crate::object::{
+    filter_objects, ingest_chitin_stdout, is_object_builtin, pipeline_needs_object_mode,
+    render_listing_text, show_objects,
+};
 use crate::parse::{CommandLine, Redirects};
+use crate::session;
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-fn is_builtin(name: &str) -> bool {
-    matches!(name, "help" | "echo" | "clear" | "cd" | "pwd" | "exit" | "quit")
+fn is_shell_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "help" | "echo" | "clear" | "cd" | "pwd" | "exit" | "quit" | "filter" | "show" | "open" | "pick"
+    )
+}
+
+fn is_listing_binary(name: &str) -> bool {
+    name == "ls"
 }
 
 fn resolve_executable(name: &str) -> Option<PathBuf> {
@@ -78,6 +90,10 @@ pub fn run_pipeline(commands: &[CommandLine]) -> i32 {
         return run_single(&commands[0]);
     }
 
+    if pipeline_needs_object_mode(commands) {
+        return run_object_pipeline(commands);
+    }
+
     if commands[0].words[0] == "echo" {
         let text = format!("{}\n", commands[0].words[1..].join(" "));
         if commands.len() == 2 {
@@ -85,11 +101,116 @@ pub fn run_pipeline(commands: &[CommandLine]) -> i32 {
         }
         return run_external_pipeline(&commands[1..], Some(text.into_bytes()));
     }
-    if commands.iter().any(|c| is_builtin(&c.words[0])) {
-        eprintln!("chitin: pipeline: built-in commands cannot be used in a pipeline (except leading echo)");
+    if commands.iter().any(|c| is_shell_builtin(&c.words[0]) && !is_object_builtin(&c.words[0])) {
+        eprintln!("chitin: pipeline: built-in commands cannot be used in a pipeline (except object verbs and leading echo)");
         return 1;
     }
     run_external_pipeline(commands, None)
+}
+
+fn run_object_pipeline(commands: &[CommandLine]) -> i32 {
+    let mut stream: Vec<crate::ir::Envelope> = Vec::new();
+    let last_idx = commands.len() - 1;
+
+    for (i, line) in commands.iter().enumerate() {
+        let name = &line.words[0];
+        if is_object_builtin(name) {
+            match name.as_str() {
+                "filter" => {
+                    if stream.is_empty() {
+                        eprintln!("chitin: filter: empty object stream");
+                        return 1;
+                    }
+                    let expr = line.words[1..].join(" ");
+                    match filter_objects(&stream, &expr) {
+                        Ok(next) => stream = next,
+                        Err(e) => {
+                            eprintln!("{e}");
+                            return 1;
+                        }
+                    }
+                }
+                "show" => {
+                    if stream.is_empty() {
+                        eprintln!("chitin: show: empty object stream");
+                        return 1;
+                    }
+                    if let Err(e) = show_objects(&stream) {
+                        eprintln!("chitin: show: {e}");
+                        return 1;
+                    }
+                    if i == last_idx {
+                        stream.clear();
+                    }
+                }
+                "pick" => return crate::object::run_pick(&line.words[1..]),
+                "open" => return crate::object::run_open(&line.words[1..]),
+                _ => {}
+            }
+            continue;
+        }
+
+        if is_listing_binary(name) {
+            match run_ls_chitin(&line.words[1..], &line.redirects) {
+                Ok(objs) => {
+                    session::set_last(objs.clone());
+                    stream = objs;
+                }
+                Err(code) => return code,
+            }
+            continue;
+        }
+
+        eprintln!("chitin: pipeline: '{name}' cannot participate in object pipeline yet");
+        return 1;
+    }
+    0
+}
+
+/// Run `ls` with `--chitin`; capture JSONL objects.
+fn run_ls_chitin(args: &[String], redirects: &Redirects) -> Result<Vec<crate::ir::Envelope>, i32> {
+    let program = match resolve_executable("ls") {
+        Some(p) => p,
+        None => {
+            eprintln!("chitin: ls: command not found");
+            return Err(127);
+        }
+    };
+    let mut cmd = Command::new(program);
+    cmd.arg("--chitin");
+    cmd.args(args);
+    apply_stdio_redirects(&mut cmd, redirects, true, true);
+    cmd.stdout(Stdio::piped());
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("chitin: ls: {e}");
+            return Err(1);
+        }
+    };
+    let mut buf = String::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = out.read_to_string(&mut buf);
+    }
+    let status = match child.wait() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("chitin: wait: {e}");
+            return Err(1);
+        }
+    };
+    let code = status.code().unwrap_or(1);
+    if code != 0 && buf.is_empty() {
+        return Err(code);
+    }
+    let objs = match ingest_chitin_stdout(&buf) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{e}");
+            return Err(1);
+        }
+    };
+    Ok(objs)
 }
 
 fn run_external_with_stdin(line: &CommandLine, input: &str) -> i32 {
@@ -203,6 +324,32 @@ fn run_external_pipeline(commands: &[CommandLine], mut initial_stdin: Option<Vec
 fn run_single(line: &CommandLine) -> i32 {
     let cmd_name = &line.words[0];
     let args = &line.words[1..];
+
+    if cmd_name == "open" {
+        return crate::object::run_open(args);
+    }
+    if cmd_name == "pick" {
+        return crate::object::run_pick(args);
+    }
+    if cmd_name == "filter" {
+        eprintln!("chitin: filter: use in a pipeline after a listing (e.g. ls | filter size > 1024 | show)");
+        return 1;
+    }
+    if cmd_name == "show" {
+        eprintln!("chitin: show: use in a pipeline");
+        return 1;
+    }
+
+    if cmd_name == "ls" && line.redirects.stdout_path.is_none() {
+        match run_ls_chitin(args, &line.redirects) {
+            Ok(objs) => {
+                session::set_last(objs.clone());
+                render_listing_text(&objs);
+                return 0;
+            }
+            Err(code) => return code,
+        }
+    }
 
     if cmd_name == "echo" && line.redirects.stdout_path.is_some() {
         let text = args.join(" ");

@@ -1,6 +1,9 @@
 mod builtins;
 mod exec;
+mod ir;
+mod object;
 mod parse;
+mod session;
 
 use std::io::{self, Write};
 

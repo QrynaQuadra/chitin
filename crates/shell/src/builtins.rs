@@ -13,7 +13,14 @@ Built-in commands:
   pwd           Print working directory
   exit          Leave the shell
 
-External commands run from PATH (/bin). Pipes and > >> redirection supported."
+Object shell (Phase 3.5):
+  filter        Filter object stream (use after ls in a pipeline)
+  show          Print filtered listing (path, size, name)
+  open [n]      Print path for $last index n (1-based)
+  pick n …      Select indices from $last for later commands
+
+External commands run from PATH (/bin). Pipes and > >> redirection supported.
+North-star: ls | filter size > 1024 | show"
     );
 }
 

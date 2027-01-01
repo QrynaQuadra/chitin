@@ -7,4 +7,4 @@ cd "$ROOT"
 cargo build --release --target "$TARGET" -p init -p shell -p molt -p tools -p chitin-net
 
 echo "[chitin] Binaries:"
-ls -la "$CARGO_TARGET_DIR/$TARGET/release/"{init,shell,molt,chitin-net,ls,cat,mkdir,rm,uname} 2>/dev/null || true
+ls -la "$CARGO_TARGET_DIR/$TARGET/release/"{init,shell,molt,chitin-net,ls,cat,mkdir,rm,uname,cp,mv,wc,grep,head,tail,find} 2>/dev/null || true

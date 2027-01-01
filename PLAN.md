@@ -1,10 +1,10 @@
-# Chitin OS — Implementation Plan (through Phase 3.5)
+# Chitin OS — Implementation Plan (through Phase 3.6)
 
 Executable checklist derived from `SPEC.md` (local). Work **stops at phase boundaries** for review unless noted.
 
 **Frozen baseline:** Phases **1–3 v1** = **boot + basic skeleton** (all signed off, 2026-12-13).
 
-**Approval:** Phase 1–3 as above · **Phase 3.5 design** — decisions recorded (2026-12-13); **coding starts only after `approved — start Phase 3.5`**.
+**Approval:** Phase 1–3 as above · **`approved — start Phase 3.5`** (2026-12-13): **Track A ∥ B** in progress · **Phase 3.6** after 3.5 review.
 
 **Legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 
@@ -142,10 +142,12 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 ## Phase 3.5 — Console Usability, Object Shell, Scripting & molt v2
 
 **Short name:** Phase 3.5.  
-**Goal:** Usable console breadth, **object-oriented terminal** (IR + verbs), **Chitin Scripting** (`.chsh`), **`molt` v2 + static HTTPS VPS**.  
-**Layer order:** **A ∥ B** (parallel) → **C** → **D**. Gate: each track’s **Definition of Done** + phase review before the next track expands.
+**Goal:** Console breadth, **object shell** (Envelope IR, data vs resource), **`.chi` scripts** (single shared language engine), **`molt` v2 + HTTPS VPS**.  
+**Layer order:** **A ∥ B** (parallel) → **C** → **D**. Gate: each track **Definition of Done** + phase review.
 
-**Constraints:** Rust-first; **`libc` binary score ~22%`** — only `init` + `chitin-net` use `libc`; new `/bin` tools and `molt` TUI stay **`std` + approved Rust crates** (e.g. `crossterm` on `molt` only).
+**Constraints:** Rust-first; **`libc` binary score ~22%`** (`init` + `chitin-net` only); language engine stays **in monorepo** (no separate GitHub repo until post–3.6).
+
+**MVP north star (locked):** `ls | filter size > 1024 | show` (shell + `.chi` Track C); `.chi` uses **embedded pipelines only**; **`.chi`/`.kit`** only (no `.chsh`).
 
 ---
 
@@ -153,44 +155,46 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 
 **Definition of Done**
 
-- [ ] Listed **Tier-1** binaries build musl-static, ship in initramfs `/bin`, documented in SPEC.
-- [ ] Each tool: English errors, stable exit codes; **optional machine line** (`--chitin` or env) emitting **one JSONL Envelope per line** where applicable (see SPEC §10).
-- [ ] `scripts/build-userspace.sh` / `build-rootfs.sh` install new bins.
+- [x] Listed **Tier-1** binaries build musl-static, ship in initramfs `/bin`, documented in SPEC.
+- [~] Each tool: English errors, stable exit codes; **`ls --chitin`** JSONL Envelope (others optional `--chitin` later).
+- [x] `scripts/build-userspace.sh` / `build-rootfs.sh` install new bins.
 - [ ] QEMU smoke extended or `docs/phase35-tools.md` checklist passes on WSL.
 
 **Tier-1 checklist (initial)**
 
-- [ ] `cp`, `mv`, `wc` (deferred from Phase 2)
-- [ ] `grep` (basic regex/fgrep MVP)
-- [ ] `head`, `tail`
-- [ ] `find` (limited: depth, name glob)
+- [x] `cp`, `mv`, `wc` (deferred from Phase 2)
+- [x] `grep` (literal substring MVP)
+- [x] `head`, `tail`
+- [x] `find` (limited: `-maxdepth`, `-name` glob)
 
 ---
 
-### Track B — Shell v2: IR, context, object pipe (parallel with A)
+### Track B — Shell v2: IR, `$last`, object pipe (parallel with A)
 
 **Definition of Done**
 
-- [ ] **Envelope IR** parser/serializer in shell (JSONL on wire); `kind` + `fields` + `children` per SPEC §10.
-- [ ] **Shell verbs:** `open`, `pick`, `focus`, `filter`, `show` (A+C hybrid: classic `ls`/`cat`/… names unchanged).
-- [ ] **`open`:** `open 2`, `open 2-4`, `open 2,5` from **LastListing**; `open <path>`; works with focus stack (`focus`, `back` or documented equivalent).
-- [ ] **`pick`:** `pick 2 4`, `pick where <expr>` — stores **session selection** for subsequent commands.
-- [ ] **LastListing** ring updated by listing producers (`ls`, `molt list`, … as implemented).
-- [ ] **Single `|` pipe:** left-to-right type inference — **object → object** native; **object → external** serializes to **text/JSONL** (documented field default); **text → object** only via explicit `filter`/`parse` path (no silent magic).
-- [ ] Object-aware builtins: at minimum `filter`, `show` on IR stream.
-- [ ] `scripts/qemu-smoke-phase35-shell.sh` (or extend phase3) — exit 0: listing → `pick` → `open`, object pipe `ls | filter … | show`.
+- [x] **Envelope IR** parser/serializer (JSONL); `kind` + `fields` + `children`; **data** pipe MVP (`ls --chitin`).
+- [x] **`$last`:** session last-listing (**1-based**); updated when shell runs **`ls`** (chitin mode).
+- [~] **Shell verbs:** `filter`, `show`, `open`, `pick` — **`focus`/`back`** deferred.
+- [x] **`open`:** index from **`$last`** (e.g. `open 1`); path arg passthrough.
+- [~] **`pick`:** numeric indices — **`pick where`** deferred.
+- [x] **Object `|` pipeline:** `ls | filter … | show` (north star).
+- [x] **`filter` / `show`** on IR streams (`size > N`, etc.).
+- [ ] `scripts/qemu-smoke-phase35-shell.sh` — exit 0 on maintainer WSL/QEMU.
 
 ---
 
-### Track C — Chitin Scripting (`.chsh`) (after A+B stable)
+### Track C — Chitin Script (`.chi`) (after A+B stable)
 
 **Definition of Done**
 
-- [ ] **`.chsh`** scripts: shebang `#!/bin/chitin-sh`; executed by shell or `/bin/chitin-sh` driver (name TBD at implementation).
-- [ ] Syntax: **`{ }` blocks**, **`let`**, **`if`**, **`while`**, **`for`**, pipes (object + text rules from Track B).
-- [ ] **No** `fn` or `.kit` import — deferred to **Phase 3.6**.
-- [ ] At least one sample script in `examples/` or `docs/` run in QEMU.
-- [ ] Smoke: `chitin-sh examples/hello.chsh` exit 0.
+- [ ] **Shared language engine** (lexer/parser/runtime) — same codebase will serve `.kit` in 3.6; lives in **monorepo**.
+- [ ] **`.chi`** scripts: shebang `#!/bin/chitin-sh`; driver **`/bin/chitin-sh`**.
+- [ ] MVP syntax: **`{ }`**, **`let`**, **`if`**, **`while`**, **`for`**, **`|`** (object + text); **object filtering** in scripts.
+- [ ] **Variable rules:** expression vs command/string (`$` / `${}`) per SPEC §10.5.1.
+- [ ] Core types + **`chitin:`** error model documented in smoke/README.
+- [ ] **No** `fn`, **no** `import`, **no** `.kit` execution — **Phase 3.6**.
+- [ ] Sample `examples/hello.chi`; smoke: `chitin-sh examples/hello.chi` exit 0 in QEMU.
 
 ---
 
@@ -206,13 +210,43 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 - [ ] Registry records `source = local|remote` and chosen version/channel.
 - [ ] QEMU smoke: `molt sync` (or mock static server), `molt install -a` / interactive path documented.
 
-**Phase 3.5 review gate:** Tracks A–D DoD met (or explicitly deferred items listed); maintainer sign-off; **`libc` budget** re-checked in `docs/libc-budget.md`.
+**Phase 3.5 review gate:** Tracks A–D DoD met (or deferred items listed); maintainer sign-off; **`libc` budget** in `docs/libc-budget.md`.
 
 ---
 
-## Phase 3.6 (placeholder — design only)
+## Phase 3.6 — Chitin Kit Modules, Functions & Resource Objects
 
-- **`fn`**, **`.kit` modules**, import/load semantics — not in Phase 3.5 MVP.
+**Short name:** Phase 3.6.  
+**Depends on:** Phase 3.5 review gate + **`approved — start Phase 3.6`**.  
+**Goal:** **`.kit`** modules, **`fn`**, **`object`** templates (data & resource), **`import`**, hardened resource references, standard kit libraries.
+
+### 3.6.1 Language & modules
+
+**Definition of Done**
+
+- [ ] **`fn`** definitions in `.kit` (and optional `.chi` if SPEC allows at coding time).
+- [ ] **`object`** templates distinguishing **data** vs **resource** shapes; align with Envelope `kind` + `fields.ref` / capabilities.
+- [ ] **`import`** from relative path, **cwd**, and **`/lib/chitin/kits/`**.
+- [ ] Loader: **circular import** detection; **duplicate** module load cache; clear errors.
+- [ ] **Authority / isolation:** resource mutations require runtime checks; modules cannot bypass ref model.
+- [ ] `.kit` **not** runnable as standalone script (documented error).
+
+### 3.6.2 Standard libraries & rootfs
+
+**Definition of Done**
+
+- [ ] Ship initial **`.kit`** set under **`/lib/chitin/kits/`** (minimum: **`fs.kit`**, **`text.kit`** — extend if time).
+- [ ] `build-rootfs.sh` installs `/lib/chitin/kits/`; at least one `.chi` sample uses `import`.
+- [ ] Smoke: `chitin-sh examples/import-demo.chi` (or equivalent) exit 0 in QEMU.
+
+### 3.6.3 Resource objects (MVP)
+
+**Definition of Done**
+
+- [ ] **Service** (or stub) resource type: listing emits **resource envelope**; pipe passes **ref only**; one documented operation (e.g. `show` / future verb) validates authority.
+- [ ] SPEC §10.2.1 behavior verified in test or smoke notes.
+
+**Phase 3.6 review gate:** DoD above; maintainer sign-off; optional note on **external language repo** timeline (post–3.6).
 
 ---
 
@@ -232,14 +266,15 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 | `init` | Phase 1 complete |
 | `shell` + `tools` | **Phase 2 v1** complete (QEMU smoke) |
 | `molt` + `chitin-net` | **Phase 3 v1 signed off** |
-| **Phase 3.5** | **Design approved** — await **`approved — start Phase 3.5`** for code |
-| Scripts / kernel | Unchanged unless Phase 3.5 needs new smoke scripts |
-| `libc` binary score | **~22%** target held through 3.5 |
+| **Phase 3.5** | **Track A ∥ B** in progress (north star shell path) |
+| **Phase 3.6** | **Design recorded** — after 3.5 gate |
+| Scripts / kernel | New smoke scripts as tracks land |
+| `libc` binary score | **~22%** through 3.5–3.6 language/molt path |
 
 ---
 
-## Active sprint (Phase 3.5 — design done, implementation gated)
+## Active sprint (design updated — implementation gated)
 
-1. Maintainer **`approved — start Phase 3.5`** → begin **Track A ∥ B**
-2. After A+B DoD → **Track C** → **Track D**
-3. Phase 4+ only after Phase 3.5 review gate + **`approved — start Phase 4`**
+1. **Track A ∥ B** — finish smoke, `focus`, `pick where` as needed → **Track C** (`.chi` + north star in scripts)
+2. **D** → Phase 3.5 review → **`approved — start Phase 3.6`**
+3. Phase 4+ after Phase 3.6 review + **`approved — start Phase 4`**

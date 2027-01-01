@@ -1,3 +1,5 @@
+pub mod ir;
+
 use std::io::{self, Write};
 use std::path::Path;
 
