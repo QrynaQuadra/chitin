@@ -1,0 +1,22 @@
+#!/bin/chitin-sh
+# Functions, kits and object templates.
+
+import fs
+import text
+
+object data Report { name: String, files: Int, bytes: Int }
+
+fn report(dir) {
+    let found = fs.files(dir)
+    return Report({name: dir, files: len(found), bytes: fs.total(found)})
+}
+
+let config = report("/etc/chitin")
+echo "${config.name}: ${config.files} files"
+
+# A call can start a pipeline.
+fs.files("/etc/chitin") | filter text.contains(name, "net") | show
+
+fs.write("/tmp/demo.txt", "one two  three")
+let words = text.words(fs.read("/tmp/demo.txt"))
+echo "${len(words)} words: ${text.join(words, ", ")}"

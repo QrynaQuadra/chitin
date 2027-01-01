@@ -1,0 +1,23 @@
+# fs.kit: work with files. Listings are lists of objects: name, path, size, mode.
+
+import text
+
+export fn read(path) { return cat < $path }
+
+export fn lines(path) { return text.lines(read(path)) }
+
+# Replaces the file and ends it with a newline.
+export fn write(path, content) { echo $content > $path }
+
+export fn append(path, content) { echo $content >> $path }
+
+export fn files(dir) { return ls $dir | filter text.starts_with(mode, "-") }
+
+export fn dirs(dir) { return ls $dir | filter text.starts_with(mode, "d") }
+
+# Total size in bytes of a listing.
+export fn total(list) {
+    let sum = 0
+    for item in list { let sum = sum + item.size }
+    return sum
+}
