@@ -14,6 +14,7 @@ Object shell:
   show            Print name, size and path
   open <n|path>   Print paths from the last listing: open 2, open 2-4, open 2,5
   ps | filter name == \"x\" | kill   Stop processes
+  service list | filter state == \"failed\" | service restart
   pick <n…>       Select objects for later verbs; also: pick where <expr>
 
 Scripts (.chi): let x = ls /bin | filter size > 1MB
