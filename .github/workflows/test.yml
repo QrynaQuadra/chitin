@@ -1,0 +1,44 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what the build needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-12 flex bison bc libelf-dev libssl-dev cpio qemu-system-x86
+          rustup target add x86_64-unknown-linux-musl
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: cargo-${{ hashFiles('Cargo.lock') }}-
+      - name: Fast tests
+        run: bash scripts/test-all.sh fast
+      - uses: actions/cache@v4
+        id: kernel
+        with:
+          path: build/vmlinuz
+          key: kernel-${{ hashFiles('kernel/**', 'scripts/build-kernel.sh') }}
+      - name: Build the kernel
+        if: steps.kernel.outputs.cache-hit != 'true'
+        run: bash scripts/build-kernel.sh > kernel.log 2>&1 || { tail -50 kernel.log; exit 1; }
+      - name: All tests, with QEMU
+        run: bash scripts/test-all.sh

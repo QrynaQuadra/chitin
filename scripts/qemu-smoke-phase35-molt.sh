@@ -10,16 +10,15 @@ REPO_PID=$!
 trap 'kill "$REPO_PID" 2>/dev/null || true; rm -rf "$SMOKE_DIR"' EXIT
 for _ in $(seq 100); do [[ -f "$REPO/port" ]] && break; sleep 0.1; done
 
-# The kernel unpacks concatenated archives in order: test settings go on top of the real image.
 O="$SMOKE_DIR/overlay"
 mkdir -p "$O/etc/chitin"
 cp "$REPO/ca.pem" "$O/etc/chitin/test-ca.pem"
 printf 'repo = "https://10.0.2.2:%s"\nca = "/etc/chitin/test-ca.pem"\n' "$(cat "$REPO/port")" >"$O/etc/chitin/molt.toml"
-(cd "$O" && find . -print0 | cpio --null --create --quiet --format=newc | gzip) >"$SMOKE_DIR/overlay.gz"
-cat "$BUILD_DIR/initramfs.cpio.gz" "$SMOKE_DIR/overlay.gz" >"$SMOKE_DIR/initrd"
+smoke_overlay
 
 INITRD="$SMOKE_DIR/initrd" smoke_start qemu-run.sh
 trap 'kill "$QEMU_PID" "$REPO_PID" 2>/dev/null || true; rm -rf "$SMOKE_DIR"' EXIT
+smoke_network
 cmd 'molt sync'
 cmd 'molt list'
 cmd 'molt install hello'
