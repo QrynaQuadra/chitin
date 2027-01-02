@@ -9,6 +9,8 @@ use std::rc::Rc;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Part {
     Lit(String),
+    /// Unquoted `*` or `?` in a command: matches file names.
+    Wild(char),
     Dollar(String),
     Expr(Expr),
 }
@@ -60,6 +62,14 @@ pub struct Command {
     pub stdin: Option<Word>,
     pub stdout: Option<Word>,
     pub append: bool,
+    pub stderr: Option<ErrorTarget>,
+}
+
+/// `2> path`, `2>> path` or `2>&1`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ErrorTarget {
+    File(Word, bool),
+    Stdout,
 }
 
 pub type Pipeline = Vec<Command>;
@@ -569,6 +579,17 @@ impl Parser<'_> {
                     cmd.stdout = Some(self.redirect_path()?);
                     continue;
                 }
+                Some('2') if self.at(1) == Some('>') => {
+                    self.pos += 2;
+                    let append = self.eat('>');
+                    cmd.stderr = Some(if !append && self.eat('&') {
+                        self.expect('1')?;
+                        ErrorTarget::Stdout
+                    } else {
+                        ErrorTarget::File(self.redirect_path()?, append)
+                    });
+                    continue;
+                }
                 Some(c) if cmd.call.is_some() => {
                     return self.err(format!("unexpected '{c}' after a function call"));
                 }
@@ -643,6 +664,10 @@ impl Parser<'_> {
                     self.pos += 1;
                 }
                 '$' => self.dollar(&mut parts)?,
+                '*' | '?' => {
+                    parts.push(Part::Wild(c));
+                    self.pos += 1;
+                }
                 c => {
                     push_lit(&mut parts, &c.to_string());
                     self.pos += 1;

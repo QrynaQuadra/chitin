@@ -1,94 +1,6 @@
 //! Line editing without any terminal access, so it can be tested.
 
-#[derive(Debug, PartialEq)]
-pub enum Key {
-    Char(char),
-    Enter,
-    Left,
-    Right,
-    Up,
-    Down,
-    Home,
-    End,
-    Backspace,
-    Delete,
-    KillToEnd,
-    KillToStart,
-    KillWord,
-    Clear,
-    Interrupt,
-    Eof,
-    Other,
-}
-
-/// Decode one key. `next` returns None at end of input.
-pub fn read_key<E>(next: &mut impl FnMut() -> Result<Option<u8>, E>) -> Result<Key, E> {
-    let Some(first) = next()? else {
-        return Ok(Key::Eof);
-    };
-    Ok(match first {
-        b'\r' | b'\n' => Key::Enter,
-        b'\t' => Key::Char(' '),
-        0x01 => Key::Home,
-        0x02 => Key::Left,
-        0x03 => Key::Interrupt,
-        0x04 => Key::Eof,
-        0x05 => Key::End,
-        0x06 => Key::Right,
-        0x08 | 0x7f => Key::Backspace,
-        0x0b => Key::KillToEnd,
-        0x0c => Key::Clear,
-        0x0e => Key::Down,
-        0x10 => Key::Up,
-        0x15 => Key::KillToStart,
-        0x17 => Key::KillWord,
-        0x1b => escape(next)?,
-        0x20..=0x7e => Key::Char(first as char),
-        0xc2..=0xf4 => {
-            let len = if first < 0xe0 { 2 } else if first < 0xf0 { 3 } else { 4 };
-            let mut bytes = vec![first];
-            while bytes.len() < len {
-                match next()? {
-                    Some(b) => bytes.push(b),
-                    None => return Ok(Key::Eof),
-                }
-            }
-            match std::str::from_utf8(&bytes).ok().and_then(|s| s.chars().next()) {
-                Some(c) if !c.is_control() => Key::Char(c),
-                _ => Key::Other,
-            }
-        }
-        _ => Key::Other,
-    })
-}
-
-/// `ESC [ … letter` and `ESC O letter`.
-/// shortcut: a lone Esc waits for the next key, use a read timeout if Esc gets a meaning.
-fn escape<E>(next: &mut impl FnMut() -> Result<Option<u8>, E>) -> Result<Key, E> {
-    if !matches!(next()?, Some(b'[' | b'O')) {
-        return Ok(Key::Other);
-    }
-    let mut number = 0u32;
-    while let Some(b) = next()? {
-        match b {
-            b'0'..=b'9' => number = number.saturating_mul(10).saturating_add((b - b'0').into()),
-            0x40..=0x7e => {
-                return Ok(match (b, number) {
-                    (b'A', _) => Key::Up,
-                    (b'B', _) => Key::Down,
-                    (b'C', _) => Key::Right,
-                    (b'D', _) => Key::Left,
-                    (b'H', _) | (b'~', 1 | 7) => Key::Home,
-                    (b'F', _) | (b'~', 4 | 8) => Key::End,
-                    (b'~', 3) => Key::Delete,
-                    _ => Key::Other,
-                });
-            }
-            _ => {}
-        }
-    }
-    Ok(Key::Eof)
-}
+use tools::keys::Key;
 
 pub struct Editor<'a> {
     text: Vec<char>,
@@ -115,15 +27,16 @@ impl<'a> Editor<'a> {
     /// Apply an editing key. True when the key only added a character at the end.
     pub fn apply(&mut self, key: &Key) -> bool {
         match key {
-            Key::Char(c) => {
-                self.text.insert(self.pos, *c);
+            Key::Char(_) | Key::Tab => {
+                let c = if let Key::Char(c) = key { *c } else { ' ' };
+                self.text.insert(self.pos, c);
                 self.pos += 1;
                 return self.pos == self.text.len();
             }
-            Key::Left => self.pos = self.pos.saturating_sub(1),
-            Key::Right => self.pos = (self.pos + 1).min(self.text.len()),
-            Key::Home => self.pos = 0,
-            Key::End => self.pos = self.text.len(),
+            Key::Left | Key::Ctrl('b') => self.pos = self.pos.saturating_sub(1),
+            Key::Right | Key::Ctrl('f') => self.pos = (self.pos + 1).min(self.text.len()),
+            Key::Home | Key::Ctrl('a') => self.pos = 0,
+            Key::End | Key::Ctrl('e') => self.pos = self.text.len(),
             Key::Backspace if self.pos > 0 => {
                 self.pos -= 1;
                 self.text.remove(self.pos);
@@ -131,15 +44,15 @@ impl<'a> Editor<'a> {
             Key::Delete if self.pos < self.text.len() => {
                 self.text.remove(self.pos);
             }
-            Key::KillToEnd => self.text.truncate(self.pos),
-            Key::KillToStart => self.kill_from(0),
-            Key::KillWord => {
+            Key::Ctrl('k') => self.text.truncate(self.pos),
+            Key::Ctrl('u') => self.kill_from(0),
+            Key::Ctrl('w') => {
                 let before = &self.text[..self.pos];
                 let end = before.iter().rposition(|c| *c != ' ').map_or(0, |i| i + 1);
                 self.kill_from(before[..end].iter().rposition(|c| *c == ' ').map_or(0, |i| i + 1));
             }
-            Key::Up if self.at > 0 => self.recall(self.at - 1),
-            Key::Down if self.at < self.history.len() => self.recall(self.at + 1),
+            Key::Up | Key::Ctrl('p') if self.at > 0 => self.recall(self.at - 1),
+            Key::Down | Key::Ctrl('n') if self.at < self.history.len() => self.recall(self.at + 1),
             _ => {}
         }
         false
@@ -177,6 +90,7 @@ impl<'a> Editor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tools::keys::read_key;
 
     /// Type `bytes` and return the line with `|` at the cursor.
     fn typed(bytes: &str, history: &[&str]) -> String {

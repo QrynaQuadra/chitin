@@ -42,6 +42,13 @@ fn line(e: &Envelope, style: Style) -> String {
         ("service", Style::Table) => {
             format!("{name}\t{}\t{}\t{}", text("state"), text("pid"), text("command"))
         }
+        ("mount", _) => {
+            let number = |key: &str| match e.fields.get(key) {
+                Some(Value::Int(n)) => *n as u64,
+                _ => 0,
+            };
+            tools::mount_line(&name, number("size"), number("used"), number("free"), &text("path"))
+        }
         // The same line as plain `service list`.
         ("service", _) => {
             format!("{name:<16} {:<10} {:>7} {}", text("state"), text("pid"), text("command"))
