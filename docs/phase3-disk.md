@@ -24,7 +24,7 @@ wsl -u root ./scripts/build-disk.sh
 
 Kernel cmdline includes `root=/dev/vda`. PID 1 in the **initramfs** mounts the virtio disk on `/mnt`, remounts virtual fs, **`chroot`**, and **`exec /bin/init`** on the persistent root.
 
-`qemu-run.sh` / `qemu-run-disk.sh` attach **user netdev + e1000** (matches `etc/chitin/network.toml` `10.0.2.15`).
+`qemu-run.sh` / `qemu-run-disk.sh` attach **user netdev + e1000** (QEMU's DHCP server gives `10.0.2.15`).
 
 ## Packages & network
 
@@ -36,4 +36,4 @@ Kernel cmdline includes `root=/dev/vda`. PID 1 in the **initramfs** mounts the v
 
 In the shell: `molt add /var/lib/molt/example-hello.molt`, `molt list`, `molt shed hello`.
 
-Boot applies **`chitin-net apply`** from `/etc/chitin/services.toml` (lo + eth0).
+Boot applies **`chitin-net apply`** from `/etc/chitin/services.toml` (lo and a static address); the `dhcp` service does the rest (`docs/network.md`).

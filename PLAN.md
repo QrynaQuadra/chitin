@@ -1,10 +1,10 @@
-# Chitin OS — Implementation Plan (through Phase 3.6)
+# Chitin OS — Implementation Plan (through Phase 3.7)
 
 Executable checklist derived from `SPEC.md` (local). Work **stops at phase boundaries** for review unless noted.
 
 **Frozen baseline:** Phases **1–3 v1** = **boot + basic skeleton** (all signed off, 2026-12-13).
 
-**Approval:** Phase 1–3 as above · **`approved — start Phase 3.5`** (2026-12-13): merged (2027-01-01) · **Phase 3.5.1** merged (2027-01-01) · **Phase 3.6** approved (2027-01-01) as **3.6a services → 3.6b language**, each its own PR.
+**Approval:** Phase 1–3 as above · **`approved — start Phase 3.5`** (2026-12-13): merged (2027-01-01) · **Phase 3.5.1** merged (2027-01-01) · **Phase 3.6** approved (2027-01-01) as **3.6a services → 3.6b language**, each its own PR · **Phase 3.7** approved (2027-01-02).
 
 **Legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 
@@ -295,6 +295,26 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 
 ---
 
+## Phase 3.7 — Everyday use
+
+**Approved** by the maintainer on 2027-01-02.  
+**Goal:** work with files, text and the network without leaving Chitin, and have every change tested automatically.
+
+**Definition of Done**
+
+- [x] **Fixed:** endless `cp -r` through a link, `exit` losing the last status, `head`/`tail`/`grep` on damaged text, `find -name 'a*t'`.
+- [x] **Shell:** `*` and `?`, `2>`, `2>>`, `2>&1`, `env`.
+- [x] **Tools:** `rm -r`, `mkdir -p`, `chmod`, `ln`, `touch`, `sleep`, `date`, `df`, `mount`, `umount`.
+- [x] **`edit`:** open, type, search, cut and paste lines, save.
+- [x] **Network:** DHCP with renewal as a service, `ping`; static addresses still work (`docs/network.md`).
+- [x] **System:** host name, `/dev/pts`, `/run` in memory, log rotation, Linux 6.6.167 with a checked source.
+- [x] **Tests:** `scripts/test-all.sh` runs everything; GitHub Actions runs it for every PR.
+- [x] **README** rewritten.
+
+**Out of scope:** users, passwords and package signing (3.8), graphics (4), NVMe, UEFI, Tab completion, background jobs.
+
+---
+
 ## Development environments
 
 | Work | Where |
@@ -315,12 +335,13 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 | **Phase 3.5.1** | Merged (PR #2) |
 | **Phase 3.6a** | Merged (PR #3) |
 | **Phase 3.6b** | Merged (PR #4) |
+| **Phase 3.7** | Done, in review |
 | Scripts / kernel | New smoke scripts as tracks land |
-| `libc` binary score | **9.5%** (2 of 21) |
+| `libc` binary score | **6.5%** (2 of 31) |
 
 ---
 
 ## Active sprint (design updated — implementation gated)
 
-1. Phase 3.6 is merged (2027-01-02); choose what comes next
+1. Review Phase 3.7; proposed next: 3.8 users, passwords and package signing
 2. Phase 4+ needs **`approved — start Phase 4`**

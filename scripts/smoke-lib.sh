@@ -16,6 +16,19 @@ smoke_start() { # <runner script> [qemu args…]
   trap 'kill "$QEMU_PID" 2>/dev/null || true; rm -rf "$SMOKE_DIR"' EXIT
 }
 
+# Put the files of $SMOKE_DIR/overlay on top of the real image: $SMOKE_DIR/initrd.
+# The kernel unpacks concatenated archives in order.
+smoke_overlay() {
+  (cd "$SMOKE_DIR/overlay" && find . -print0 | cpio --null --create --quiet --format=newc | gzip) >"$SMOKE_DIR/overlay.gz"
+  cat "$BUILD_DIR/initramfs.cpio.gz" "$SMOKE_DIR/overlay.gz" >"$SMOKE_DIR/initrd"
+}
+
+# The address comes from DHCP some time after the first prompt.
+smoke_network() {
+  cmd 'let waiting = true'
+  cmd 'while (waiting) { if (grep " has " /var/log/dhcp.log > /dev/null) { let waiting = false } else { sleep 0.2 } }'
+}
+
 count() { { grep -aoF -- "$1" "$LOG" || true; } | wc -l; }
 
 wait_text() { # <text> [times seen]

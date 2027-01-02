@@ -7,6 +7,7 @@ Built-in commands:
   pwd             Print working directory
   focus <n|dir>   Enter a directory from the listing; 'back' returns
   exit [code]     Leave the shell
+  env [NAME=value]  Show or set what programs get; env -u NAME removes
 
 Object shell:
   ls | filter size > 1024 | show
@@ -14,6 +15,7 @@ Object shell:
   show            Print name, size and path
   open <n|path>   Print paths from the last listing: open 2, open 2-4, open 2,5
   ps | filter name == \"x\" | kill   Stop processes
+  edit notes.txt  Change a text file; df shows free disk space
   service list | filter state == \"failed\" | service restart
   pick <n…>       Select objects for later verbs; also: pick where <expr>
 
@@ -24,7 +26,8 @@ Scripts (.chi): let x = ls /bin | filter size > 1MB
 
 Keys: arrows, Home/End, Ctrl-A/E/U/K/W/L; Up/Down history; Ctrl-C stops a command.
 
-External commands run from PATH (/bin). Pipes and < > >> redirection supported.
+Files: *.txt and a?.log match names; quote them to keep the text.
+Redirection: < file, > file, >> file, 2> file, 2>&1. Programs come from PATH (/bin).
 ";
 
 pub const CLEAR: &str = "\x1b[2J\x1b[H";

@@ -1,0 +1,48 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main, "phase-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # The push already tested a pull request from this repository.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install what the build needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-12 flex bison bc libelf-dev libssl-dev cpio qemu-system-x86
+          rustup target add x86_64-unknown-linux-musl
+          # test-molt.sh gets its private root directory from a user namespace.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: cargo-${{ hashFiles('Cargo.lock') }}-
+      - name: Fast tests
+        run: bash scripts/test-all.sh fast
+      - uses: actions/cache@v6
+        id: kernel
+        with:
+          path: build/vmlinuz
+          key: kernel-${{ hashFiles('kernel/**', 'scripts/build-kernel.sh') }}
+      - name: Build the kernel
+        if: steps.kernel.outputs.cache-hit != 'true'
+        run: bash scripts/build-kernel.sh > kernel.log 2>&1 || { tail -50 kernel.log; exit 1; }
+      - name: All tests, with QEMU
+        run: bash scripts/test-all.sh

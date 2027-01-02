@@ -1,4 +1,5 @@
 mod config;
+mod dhcp;
 mod linux;
 
 use std::env;
@@ -9,11 +10,12 @@ const CONFIG: &str = "/etc/chitin/network.toml";
 fn usage() {
     eprintln!(
         "\
-chitin-net — static interface setup (Phase 3)
+chitin-net — network interface setup
 
 Usage:
   chitin-net help
-  chitin-net apply    Read {CONFIG} and configure loopback + ethernet"
+  chitin-net apply    Set up loopback, and the static address of {CONFIG}
+  chitin-net dhcp     With address = \"dhcp\": get an address and keep it (a service)"
     );
 }
 
@@ -21,7 +23,9 @@ fn apply() -> Result<(), String> {
     let cfg = config::load(CONFIG)?;
     linux::set_ipv4(&cfg.loopback_if, "127.0.0.1", "255.0.0.0")?;
     println!("[ OK ] {} up 127.0.0.1", cfg.loopback_if);
-    if !cfg.ethernet_if.is_empty() && !cfg.address.is_empty() {
+    if cfg.address == "dhcp" {
+        println!("[ INFO ] {} gets its address by DHCP", cfg.ethernet_if);
+    } else if !cfg.ethernet_if.is_empty() && !cfg.address.is_empty() {
         let mask = if cfg.netmask.is_empty() {
             "255.255.255.0"
         } else {
@@ -43,6 +47,25 @@ fn apply() -> Result<(), String> {
     Ok(())
 }
 
+fn dhcp() -> Result<(), String> {
+    let cfg = config::load(CONFIG)?;
+    if cfg.address != "dhcp" {
+        println!("{CONFIG} sets a static address; nothing to do");
+        return Ok(());
+    }
+    dhcp::run(&cfg.ethernet_if)
+}
+
+fn finish(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let Some(cmd) = args.next() else {
@@ -54,13 +77,8 @@ fn main() -> ExitCode {
             usage();
             ExitCode::SUCCESS
         }
-        "apply" => match apply() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("{e}");
-                ExitCode::from(1)
-            }
-        },
+        "apply" => finish(apply()),
+        "dhcp" => finish(dhcp()),
         _ => {
             eprintln!("chitin-net: unknown command '{cmd}'");
             usage();

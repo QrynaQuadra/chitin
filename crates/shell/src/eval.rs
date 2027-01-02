@@ -101,6 +101,7 @@ impl Shell {
         for part in parts {
             match part {
                 Part::Lit(s) => out.push_str(s),
+                Part::Wild(c) => out.push(*c),
                 // An unset environment variable is empty text, as in Phase 2.
                 Part::Dollar(name) => match self.dollar(name) {
                     Some(v) => out.push_str(&v.text()?),

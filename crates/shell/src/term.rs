@@ -12,7 +12,9 @@ use rustix::termios::{
     OptionalActions, SpecialCodeIndex, Termios,
 };
 
-use crate::edit::{read_key, Editor, Key};
+use tools::keys::{read_key, Key};
+
+use crate::edit::Editor;
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
@@ -135,20 +137,22 @@ impl Terminal {
                     writeln!(out)?;
                     return Ok(Input::Line(editor.line()));
                 }
-                Key::Interrupt => {
+                Key::Ctrl('c') => {
                     writeln!(out, "^C")?;
                     return Ok(Input::Cancel);
                 }
-                Key::Eof if editor.is_empty() => {
+                // Also in the middle of a line when the terminal itself is gone.
+                Key::Eof => return Ok(Input::Eof),
+                Key::Ctrl('d') if editor.is_empty() => {
                     writeln!(out)?;
                     return Ok(Input::Eof);
                 }
-                Key::Eof => {
+                Key::Ctrl('d') => {
                     editor.apply(&Key::Delete);
                 }
-                Key::Clear => write!(out, "\x1b[2J\x1b[H{prompt}")?,
+                Key::Ctrl('l') => write!(out, "\x1b[2J\x1b[H{prompt}")?,
                 Key::Char(c) => {
-                    if editor.apply(&key) && editor.fits(room) {
+                    if editor.apply(&Key::Char(c)) && editor.fits(room) {
                         write!(out, "{c}")?;
                         out.flush()?;
                         continue;

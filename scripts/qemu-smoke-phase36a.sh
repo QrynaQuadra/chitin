@@ -21,8 +21,7 @@ command = "/root/examples/hello.chi"
 name = "typo"
 comand = "/bin/ls"
 EOF
-(cd "$O" && find . -print0 | cpio --null --create --quiet --format=newc | gzip) >"$SMOKE_DIR/overlay.gz"
-cat "$BUILD_DIR/initramfs.cpio.gz" "$SMOKE_DIR/overlay.gz" >"$SMOKE_DIR/initrd"
+smoke_overlay
 
 INITRD="$SMOKE_DIR/initrd" smoke_start qemu-run.sh
 cmd 'service list | filter name == "klog" | show'

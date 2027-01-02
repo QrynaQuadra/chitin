@@ -33,4 +33,4 @@ Changes in `services.toml` count from the next `service` command; a running serv
 
 `stop` sends SIGTERM to the service and its helpers, and SIGKILL after 5 seconds.
 
-Logs are never shortened. Without a root disk they use memory.
+When a log passes 1 MB, its last 1 MB moves to `/var/log/<name>.log.1` and the log starts again. Lines written at that moment may get lost. Without a root disk, logs use memory.

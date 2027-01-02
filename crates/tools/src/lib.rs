@@ -1,7 +1,10 @@
+pub mod glob;
 pub mod ir;
+pub mod keys;
+pub mod mounts;
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 /// Print one line. Ends the tool quietly when the reader is gone (`grep x big | head -n 1`),
@@ -10,6 +13,31 @@ pub fn print_line(line: impl std::fmt::Display) {
     if writeln!(io::stdout(), "{line}").is_err() {
         std::process::exit(1);
     }
+}
+
+/// Print bytes as they are; like `print_line` for text that may not be UTF-8.
+pub fn print_bytes(bytes: &[u8]) {
+    if io::stdout().write_all(bytes).is_err() {
+        std::process::exit(1);
+    }
+}
+
+/// Lines with their line ends, as bytes: a damaged log must stay readable.
+pub fn byte_lines(mut reader: impl BufRead) -> impl Iterator<Item = io::Result<Vec<u8>>> {
+    std::iter::from_fn(move || {
+        let mut line = Vec::new();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => None,
+            Ok(_) => Some(Ok(line)),
+            Err(e) => Some(Err(e)),
+        }
+    })
+}
+
+/// Print `message` and end the tool.
+pub fn fail(name: &str, message: impl std::fmt::Display) -> ! {
+    eprintln!("{name}: {message}");
+    std::process::exit(1);
 }
 
 pub fn err(name: &str, msg: &str) -> io::Error {
@@ -82,4 +110,21 @@ pub fn ask_init(name: &str, signal: i32) -> ! {
         std::process::exit(1);
     }
     std::process::exit(0);
+}
+
+/// One row of `df`; the shell prints mount objects the same way.
+pub fn mount_line(source: &str, size: u64, used: u64, free: u64, path: &str) -> String {
+    let (size, used, free) = (human(size), human(used), human(free));
+    format!("{source:<14} {size:>8} {used:>8} used {free:>8} free  {path}")
+}
+
+fn human(bytes: u64) -> String {
+    let (mut value, mut unit) = (bytes as f64, "B");
+    for next in ["KB", "MB", "GB", "TB"] {
+        if value < 1024.0 {
+            break;
+        }
+        (value, unit) = (value / 1024.0, next);
+    }
+    if unit == "B" { format!("{bytes} B") } else { format!("{value:.1} {unit}") }
 }

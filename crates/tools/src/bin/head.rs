@@ -1,16 +1,16 @@
 use std::env;
 use std::fs::File;
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Write};
 
 fn head_file(n: usize, path: Option<&str>) -> io::Result<()> {
     let reader: Box<dyn BufRead> = match path {
         Some(p) => Box::new(io::BufReader::new(File::open(p)?)),
         None => Box::new(io::BufReader::new(io::stdin())),
     };
-    for line in reader.lines().take(n) {
-        tools::print_line(line?);
+    for line in tools::byte_lines(reader).take(n) {
+        tools::print_bytes(&line?);
     }
-    Ok(())
+    io::stdout().flush()
 }
 
 fn main() {

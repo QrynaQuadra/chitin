@@ -25,7 +25,7 @@ fn file(root: &Path, name: &str, ext: &str) -> PathBuf {
     dir(root).join(format!("{name}.{ext}"))
 }
 
-/// Chitin has no shutdown command yet, so a rename must reach the disk right away.
+/// The power can fail at any time, so a rename must reach the disk right away.
 pub fn sync_parent(path: &Path) -> io::Result<()> {
     if cfg!(unix) {
         fs::File::open(path.parent().unwrap_or(path))?.sync_all()?;

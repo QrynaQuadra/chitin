@@ -136,6 +136,31 @@ def nested(sh):
     interrupt(sh, "sleep 100")
 
 
+def editor(sh):
+    sh.type("edit note.txt\r")
+    sh.wait("Ctrl-S save")
+    sh.type("one\rtwo\rthree\x13")
+    sh.wait("Saved")
+    sh.type("\x06two\r\x0b!")  # find, cut the line, type
+    sh.wait("(changed)")
+    sh.type("\x11")
+    sh.wait("Save the changes?")
+    sh.type("y")
+    sh.wait("\x1b[?1049l")
+    sh.wait("chitin> ")
+    with open(f"{HOME.name}/note.txt") as f:
+        text = f.read()
+    assert text == "one\n!three\n", repr(text)
+    sh.type("edit note.txt\r")
+    sh.wait("Ctrl-S save")
+    sh.type("x\x11")
+    sh.wait("Save the changes?")
+    sh.type("n")
+    sh.wait("chitin> ")
+    sh.run("grep n *.txt", "one\r\n")
+
+
+check("edit", editor)
 check("Ctrl-C ends commands, not the shell", jobs)
 check("Ctrl-C at the prompt", at_prompt)
 check("line editing", editing)

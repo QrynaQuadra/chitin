@@ -1,22 +1,19 @@
 use std::env;
 use std::fs::File;
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Write};
 
-fn grep_lines(needle: &str, lines: impl Iterator<Item = io::Result<String>>, invert: bool) -> io::Result<u64> {
+fn grep_lines(needle: &str, reader: impl BufRead, invert: bool) -> io::Result<u64> {
     let mut matches = 0u64;
-    for line in lines {
-        let line = match line {
-            Ok(line) => line,
-            // Binary data: skip the line. Any other error would repeat forever.
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => continue,
-            Err(e) => return Err(e),
-        };
-        let hit = line.contains(needle);
-        if hit != invert {
-            tools::print_line(line);
+    for line in tools::byte_lines(reader) {
+        let line = line?;
+        let text = line.strip_suffix(b"\n").unwrap_or(&line);
+        if String::from_utf8_lossy(text).contains(needle) != invert {
+            tools::print_bytes(text);
+            tools::print_bytes(b"\n");
             matches += 1;
         }
     }
+    io::stdout().flush()?;
     Ok(matches)
 }
 
@@ -47,7 +44,7 @@ fn main() {
     let mut found = false;
     let mut failed = false;
     if files.is_empty() {
-        match grep_lines(pattern, io::stdin().lock().lines(), invert) {
+        match grep_lines(pattern, io::stdin().lock(), invert) {
             Ok(m) => found = m > 0,
             Err(e) => {
                 let _ = tools::err("grep", &e.to_string());
@@ -57,7 +54,7 @@ fn main() {
     } else {
         for path in files {
             let result = File::open(path)
-                .and_then(|f| grep_lines(pattern, io::BufReader::new(f).lines(), invert));
+                .and_then(|f| grep_lines(pattern, io::BufReader::new(f), invert));
             match result {
                 Ok(m) => found |= m > 0,
                 Err(e) => {

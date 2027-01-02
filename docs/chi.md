@@ -16,6 +16,12 @@ while (i > 0) { let i = i - 1 }
 if (grep eth0 /etc/chitin/network.toml > /dev/null) { echo found } else { echo missing }
 ```
 
+## Files and redirection
+
+- `*` is any text and `?` one character: `ls *.txt`, `rm /tmp/a?.log`. Quotes keep them as text: `grep "*" notes.txt`. Files that start with a dot need a pattern with a dot. Without a match the command does not run.
+- `> file`, `>> file` and `< file` as usual. `2> file` and `2>> file` take the error messages, `2>&1` sends them where the output goes.
+- `env NAME=value` sets a variable for the programs you start, `env -u NAME` removes it, `env` shows all.
+
 ## Names
 
 - In expressions (`let`, `if`, `while`, `filter`, `${…}`) write the bare name: `i + 1`, `f.size`.
@@ -24,7 +30,7 @@ if (grep eth0 /etc/chitin/network.toml > /dev/null) { echo found } else { echo m
 
 ## Types and operators
 
-`Int`, `String`, `Bool`, `List`, `Map`, and objects from `ls` (`name`, `path`, `size`, `mode`, `kind`), `molt list` (`name`, `version`, `source`, `channel`), `service list` (`docs/services.md`) and `ps` (`pid`, `parent`, `name`, `state`, `memory`, `command`).
+`Int`, `String`, `Bool`, `List`, `Map`, and objects from `ls` (`name`, `path`, `size`, `mode`, `kind`), `molt list` (`name`, `version`, `source`, `channel`), `service list` (`docs/services.md`), `df` (`name`, `path`, `type`, `size`, `used`, `free`) and `ps` (`pid`, `parent`, `name`, `state`, `memory`, `command`).
 
 `== != < <= > >=`, `+ - * /`, `and or not`. `KB`, `MB`, `GB` multiply by 1024. Types are never converted silently.
 
@@ -35,7 +41,7 @@ After `filter` and `pick where`, `>` compares. Everywhere else it redirects.
 - A failing command sets the exit status and the script goes on. Use it as a condition to react.
 - A script error (syntax, unknown name or field, wrong type) stops with exit code 1:
   `chitin: script.chi:4:7: message` for syntax, `chitin: script.chi:4: message` at run time.
-- `exit n` ends the script; otherwise its exit code is that of the last command.
+- `exit n` ends the script. Without a number, or at the end of the script, the exit code is that of the last command.
 
 ## Functions
 

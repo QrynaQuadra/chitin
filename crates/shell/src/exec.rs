@@ -1,17 +1,19 @@
 use std::collections::HashMap;
 use std::env;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, PipeReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{self, Child, ChildStdout, Stdio};
+use std::process::{self, Child, Stdio};
 use std::rc::Rc;
 use std::thread;
+
+use tools::glob;
 
 use crate::builtins;
 use crate::ir::{parse_jsonl, Envelope};
 use crate::kit::{stack_position, Callable, Scope};
 use crate::object::{by_index, from_path, render, Style};
-use crate::parse::{self, Command, Expr, Part, Pipeline, Source, Stmt, StmtKind};
+use crate::parse::{self, Command, ErrorTarget, Expr, Part, Pipeline, Source, Stmt, StmtKind};
 use crate::term::{interrupted, Terminal};
 use crate::value::Value;
 
@@ -32,6 +34,8 @@ pub struct Shell {
     picked: Option<Vec<Envelope>>,
     focus: Vec<PathBuf>,
     pub status: i32,
+    /// Status before the running pipeline, for `exit`.
+    previous: i32,
     /// Set in an interactive shell on a terminal.
     pub terminal: Option<Terminal>,
 }
@@ -58,7 +62,7 @@ struct Listing {
 enum Stream {
     Inherit,
     File(File),
-    Pipe(ChildStdout),
+    Pipe(PipeReader),
     Text(Vec<u8>),
     Objects(Listing),
 }
@@ -217,6 +221,15 @@ impl Shell {
     /// pipeline starts any program: a nested one would take the terminal from it.
     fn prepare(&mut self, cmd: &Command, alone: bool) -> Result<Ready, Failure> {
         let mut ready = Ready::default();
+        match &cmd.stderr {
+            None => {}
+            Some(ErrorTarget::Stdout) => ready.errors = Some(Errors::Stdout),
+            Some(ErrorTarget::File(word, append)) => {
+                let path = self.join(word, None)?;
+                let file = open_target(&path, *append);
+                ready.errors = Some(Errors::File(file.map_err(|e| Failure::Command(1, e))?));
+            }
+        }
         for (path, word) in [(&mut ready.stdin, &cmd.stdin), (&mut ready.stdout, &cmd.stdout)] {
             if let Some(word) = word {
                 *path = Some(self.join(word, None)?);
@@ -249,14 +262,49 @@ impl Shell {
                 }
             }
         }
-        ready.words = cmd.words.iter().map(|w| self.join(w, None)).collect::<Result<_, _>>()?;
+        for (i, word) in cmd.words.iter().enumerate() {
+            if i > 0 && word.iter().any(|part| matches!(part, Part::Wild(_))) {
+                ready.words.extend(self.expand(word)?);
+            } else {
+                ready.words.push(self.join(word, None)?);
+            }
+        }
         Ok(ready)
+    }
+
+    /// File names for a word with `*` or `?`. Everything else in the word is plain text.
+    fn expand(&mut self, word: &[Part]) -> Result<Vec<String>, Failure> {
+        let mut pattern = String::new();
+        for part in word {
+            match part {
+                Part::Wild(c) => pattern.push(*c),
+                part => pattern += &glob::escape(&self.join(std::slice::from_ref(part), None)?),
+            }
+        }
+        let found = glob::expand(&pattern);
+        if found.is_empty() {
+            let text = self.join(word, None)?;
+            return failed(format!("no file matches {text} (quote it if it is text)"));
+        }
+        Ok(found)
     }
 
     fn pipeline(&mut self, commands: &Pipeline, mode: Mode) -> Result<Stream, Failure> {
         let alone = commands.len() == 1;
-        self.status = 0;
-        let ready = commands.iter().map(|cmd| self.prepare(cmd, alone)).collect::<Result<Vec<_>, _>>()?;
+        let previous = std::mem::take(&mut self.status);
+        let ready = commands.iter().map(|cmd| self.prepare(cmd, alone)).collect::<Result<Vec<_>, _>>();
+        // Only now: a function in the words has run pipelines of its own.
+        self.previous = previous;
+        let ready = match ready {
+            Ok(ready) => ready,
+            // For example no file for `*.txt`: nothing ran, the script goes on.
+            Err(Failure::Command(code, msg)) => {
+                eprintln!("chitin: {msg}");
+                self.status = code;
+                return Ok(Stream::Text(Vec::new()));
+            }
+            Err(stop) => return Err(stop),
+        };
         let mut children: Vec<Child> = Vec::new();
         let mut stream = Stream::Inherit;
         let mut result = Ok(());
@@ -269,12 +317,13 @@ impl Shell {
                 self.status = 0;
             }
             let before = children.len();
+            let errors = ready.errors.as_ref().map(Errors::again).transpose()?;
+            let target = ready.stdout.clone();
             stream = match self.stage(cmd, ready, stream, alone, last, mode, &mut children) {
                 Ok(next) => next,
                 Err(Failure::Command(code, msg)) => {
-                    eprintln!("chitin: {msg}");
                     self.status = code;
-                    Stream::Text(Vec::new())
+                    report(errors, target, &format!("chitin: {msg}\n"))
                 }
                 Err(stop) => {
                     result = Err(stop);
@@ -356,12 +405,7 @@ impl Shell {
         }
         let mut target = None;
         if let Some(path) = &ready.stdout {
-            let mut open = OpenOptions::new();
-            open.create(true).write(true).append(cmd.append).truncate(!cmd.append);
-            match open.open(path) {
-                Ok(f) => target = Some(f),
-                Err(e) => return failed(format!("{path}: {e}")),
-            }
+            target = Some(open_target(path, cmd.append).map_err(|e| Failure::Command(1, e))?);
         }
 
         let output = match name {
@@ -380,6 +424,19 @@ impl Shell {
                 self.session_command(name, args)?;
                 Stream::Text(Vec::new())
             }
+            "env" if args.is_empty() => {
+                let all = env::vars_os().map(|(k, v)| format!("{}={}\n", k.display(), v.display()));
+                let mut all: Vec<String> = all.collect();
+                all.sort();
+                Stream::Text(all.concat().into())
+            }
+            "env" => {
+                if !alone {
+                    return Err(Failure::Fatal("env: cannot be set in a pipeline".into()));
+                }
+                set_environment(args)?;
+                Stream::Text(Vec::new())
+            }
             "filter" | "show" | "pick" => {
                 let listing = self.verb(name, args, cmd, input)?;
                 if name == "show" {
@@ -394,17 +451,13 @@ impl Shell {
             "open" => Stream::Objects(self.open(args)?),
             _ if name == "ls"
                 || name == "ps"
+                || name == "df"
                 || (matches!(name, "molt" | "service") && args.first().is_some_and(|a| a == "list")) =>
             {
-                Stream::Objects(self.listing(name, args, children)?)
+                Stream::Objects(self.listing(name, args, ready.errors, children)?)
             }
             _ => {
                 let capture = target.is_none() && (!last || mode == Mode::Capture);
-                let stdout = match target {
-                    Some(f) => f.into(),
-                    None if capture => Stdio::piped(),
-                    None => Stdio::inherit(),
-                };
                 let mut args = args.to_vec();
                 // `ps | filter … | kill`: only the reference goes on, never the object.
                 let reference = match name {
@@ -425,7 +478,13 @@ impl Shell {
                     input = Stream::Inherit;
                 }
                 let job = children.first().map(Child::id);
-                let out = spawn(name, &args, input, stdout, children, self.terminal.as_ref(), job)?;
+                let output = match target {
+                    Some(f) => Output::File(f),
+                    None if capture => Output::Pipe,
+                    None => Output::Inherit,
+                };
+                let started = Start { name, args: &args, input, output, errors: ready.errors };
+                let out = spawn(started, children, self.terminal.as_ref(), job)?;
                 return Ok(out.map_or(Stream::Text(Vec::new()), Stream::Pipe));
             }
         };
@@ -445,7 +504,7 @@ impl Shell {
 
     fn session_command(&mut self, name: &str, args: &[String]) -> Result<(), Failure> {
         let dir = match (name, args) {
-            ("exit" | "quit", []) => return Err(Failure::Exit(self.status)),
+            ("exit" | "quit", []) => return Err(Failure::Exit(self.previous)),
             ("exit" | "quit", [code]) => {
                 return match code.parse() {
                     Ok(code) => Err(Failure::Exit(code)),
@@ -537,14 +596,25 @@ impl Shell {
     }
 
     /// Run a listing producer in object mode.
-    fn listing(&mut self, name: &str, args: &[String], job: &[Child]) -> Result<Listing, Failure> {
+    fn listing(
+        &mut self,
+        name: &str,
+        args: &[String],
+        errors: Option<Errors>,
+        job: &[Child],
+    ) -> Result<Listing, Failure> {
         let long = name == "ls" && args.iter().any(|a| a == "-l");
         let mut argv: Vec<String> = args.iter().filter(|a| !long || *a != "-l").cloned().collect();
         argv.push("--chitin".into());
         let mut children = Vec::new();
         let mut text = String::new();
         let (terminal, job) = (self.terminal.as_ref(), job.first().map(Child::id));
-        let out = spawn(name, &argv, Stream::Inherit, Stdio::piped(), &mut children, terminal, job)?;
+        // Error text among the objects could not be read as objects.
+        if matches!(errors, Some(Errors::Stdout)) {
+            return Err(Failure::Fatal(format!("{name}: makes objects; use 2> file instead of 2>&1")));
+        }
+        let started = Start { name, args: &argv, input: Stream::Inherit, output: Output::Pipe, errors };
+        let out = spawn(started, &mut children, terminal, job)?;
         if let Some(mut out) = out {
             out.read_to_string(&mut text).map_err(|e| format!("{name}: {e}"))?;
         }
@@ -568,8 +638,80 @@ struct Ready {
     words: Vec<String>,
     stdin: Option<String>,
     stdout: Option<String>,
+    errors: Option<Errors>,
     /// In place of words: objects or text from a variable or function.
     start: Option<Stream>,
+}
+
+/// Where error messages go instead of the terminal.
+enum Errors {
+    File(File),
+    Stdout,
+}
+
+impl Errors {
+    fn again(&self) -> Result<Errors, Failure> {
+        Ok(match self {
+            Errors::File(f) => Errors::File(f.try_clone().map_err(|e| e.to_string())?),
+            Errors::Stdout => Errors::Stdout,
+        })
+    }
+}
+
+fn open_target(path: &str, append: bool) -> Result<File, String> {
+    let mut open = OpenOptions::new();
+    open.create(true).write(true).append(append).truncate(!append);
+    open.open(path).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Show an error of the shell itself where the command's own errors would go.
+fn report(errors: Option<Errors>, target: Option<String>, text: &str) -> Stream {
+    let file = match (errors, target) {
+        (None, _) => None,
+        (Some(Errors::File(f)), _) => Some(f),
+        (Some(Errors::Stdout), None) => return Stream::Text(text.into()),
+        (Some(Errors::Stdout), Some(path)) => open_target(&path, true).ok(),
+    };
+    match file {
+        Some(mut f) => {
+            let _ = f.write_all(text.as_bytes());
+        }
+        None => eprint!("{text}"),
+    }
+    Stream::Text(Vec::new())
+}
+
+/// `env NAME=value…` and `env -u NAME…`: for the shell and every program it starts.
+fn set_environment(args: &[String]) -> Result<(), Failure> {
+    let (remove, args) = match args {
+        [flag, rest @ ..] if flag == "-u" => (true, rest),
+        _ => (false, args),
+    };
+    let mut changes = Vec::new();
+    for arg in args {
+        let (name, value) = match arg.split_once('=') {
+            Some((name, value)) if !remove => (name, value),
+            None if remove => (arg.as_str(), ""),
+            _ => return failed(format!("env: expected {}, got '{arg}'", if remove { "a name" } else { "NAME=value" })),
+        };
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        if name.is_empty() || !name.chars().all(plain) || value.contains('\0') {
+            return failed(format!("env: cannot use '{}'", arg.escape_default()));
+        }
+        changes.push((name, value));
+    }
+    for (name, value) in changes {
+        // SAFETY: std guards its own access, and no other code of the shell touches the
+        // environment; the helper threads only write to pipes.
+        unsafe {
+            if remove {
+                env::remove_var(name);
+            } else {
+                env::set_var(name, value);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn objects_of(items: Vec<Envelope>) -> Stream {
@@ -612,22 +754,61 @@ fn print_text(text: &[u8]) {
     let _ = out.write_all(text).and_then(|()| out.flush());
 }
 
-fn spawn(
-    name: &str,
-    args: &[String],
+enum Output {
+    Inherit,
+    Pipe,
+    File(File),
+}
+
+/// A program to start.
+struct Start<'a> {
+    name: &'a str,
+    args: &'a [String],
     input: Stream,
-    stdout: Stdio,
+    output: Output,
+    errors: Option<Errors>,
+}
+
+fn spawn(
+    start: Start,
     children: &mut Vec<Child>,
     terminal: Option<&Terminal>,
     job: Option<u32>,
-) -> Result<Option<ChildStdout>, Failure> {
+) -> Result<Option<PipeReader>, Failure> {
+    let name = start.name;
     let Some(program) = resolve_executable(name) else {
         return Err(Failure::Command(127, format!("{name}: command not found")));
     };
+    let broken = |e: io::Error| Failure::Command(126, format!("{name}: {e}"));
     let mut cmd = process::Command::new(program);
-    cmd.args(args).stdout(stdout);
+    cmd.args(start.args);
+    let merge = matches!(start.errors, Some(Errors::Stdout));
+    let mut out = None;
+    match start.output {
+        Output::Inherit if merge => {
+            cmd.stderr(io::stdout());
+        }
+        Output::Inherit => {}
+        Output::File(f) => {
+            if merge {
+                cmd.stderr(f.try_clone().map_err(broken)?);
+            }
+            cmd.stdout(f);
+        }
+        Output::Pipe => {
+            let (reader, writer) = io::pipe().map_err(broken)?;
+            if merge {
+                cmd.stderr(writer.try_clone().map_err(broken)?);
+            }
+            cmd.stdout(writer);
+            out = Some(reader);
+        }
+    }
+    if let Some(Errors::File(f)) = start.errors {
+        cmd.stderr(f);
+    }
     let mut text = None;
-    match input {
+    match start.input {
         Stream::Inherit => {}
         Stream::File(f) => {
             cmd.stdin(f);
@@ -645,18 +826,15 @@ fn spawn(
     if let Some(terminal) = terminal {
         terminal.prepare(&mut cmd, job);
     }
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(e) => return Err(Failure::Command(126, format!("{name}: {e}"))),
-    };
+    let mut child = cmd.spawn().map_err(broken)?;
     if let (Some(text), Some(mut stdin)) = (text, child.stdin.take()) {
         // Own thread: the child may fill its output pipe before it reads all input.
         thread::spawn(move || {
             let _ = stdin.write_all(&text);
         });
     }
-    let out = child.stdout.take();
     children.push(child);
+    // `cmd` goes here, and with it the shell's copies of the pipe ends.
     Ok(out)
 }
 

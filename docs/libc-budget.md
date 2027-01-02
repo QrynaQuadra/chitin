@@ -18,6 +18,7 @@ Update at each **phase review gate**.
 | 3.5 | 16 | `init`, `chitin-net` | **12.5%** | `sh` and `chitin-sh` are links to `shell` |
 | 3.5.1 | 20 | `init`, `chitin-net` | **10%** | `shell`, `kill`, `poweroff`, `reboot` use `rustix` (raw system calls) |
 | 3.6a | 21 | `init`, `chitin-net` | **9.5%** | `service` is `std` only |
+| 3.7 | 31 | `init`, `chitin-net` | **6.5%** | `mount`, `umount`, `df`, `date`, `ping`, `edit` use `rustix` |
 
 **Rules:** new tools default **`std` only**; justify new `libc` in this file before merge.
 

@@ -7,7 +7,7 @@ BIN="$CARGO_TARGET_DIR/$TARGET/${PROFILE:-release}"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 mkdir "$T/bin" "$T/w"
-for b in shell ls cat cp mv rm mkdir wc grep head tail find ps kill; do
+for b in shell ls cat cp mv rm mkdir wc grep head tail find ps kill chmod ln touch sleep date df mount edit; do
   install -m 0755 "$BIN/$b" "$T/bin/$b"
 done
 ln -s shell "$T/bin/chitin-sh"
@@ -72,6 +72,75 @@ check "cp and mv" "small" 'cp a.txt c.txt
 mv c.txt d.txt
 cat d.txt
 rm d.txt'
+check "cp -r keeps links" $'copy/sub\ncopy/sub/up' 'cp -r dir copy
+find copy
+rm -r copy'
+check "rm -r removes links, not their targets" $'rm: t: Directory not empty (os error 39)\nsmall\ndir/sub\ndir/sub/up' 'mkdir t
+ln -s ../dir t/link
+ln -s ../a.txt t/file
+rm t
+rm -r t
+rm -f t
+cat a.txt
+find dir'
+check "mkdir -p, touch and chmod" '-rwxr-xr-x        0 f' 'mkdir -p p/q/r
+mkdir -p p/q/r
+touch p/q/r/f
+chmod 644 p/q/r/f
+chmod +x p/q/r/f
+ls -l p/q/r
+rm -r p'
+check "ln" $'small\nln: a.txt -> b.txt: File exists (os error 17)' 'ln a.txt hard
+cat hard
+rm hard
+ln b.txt a.txt' 1
+printf 'a\xffb\nc\n' >"$T/w/raw"
+check "head, tail and grep keep damaged text" "$(printf 'a\xffb\na\xffb\nc\na\xffb')" 'head -n 1 raw
+tail -n 2 raw
+grep b raw'
+rm "$T/w/raw"
+check "wildcards" $'a.txt b.txt\n*.txt a*\ndir/sub/up\n.hid' 'echo *.txt
+echo "*.txt" '"'a*'"'
+echo d*/s?b/*
+touch .hid
+echo .h*
+rm .hid'
+check "no match is an error" $'chitin: no file matches *.zip (quote it if it is text)\ngo on' 'rm *.zip
+echo go on'
+check "a file called -r is no option" './-r' 'touch ./-r
+echo *-r
+rm ./-*'
+check "find -name" './a.txt' 'find . -name "a?t*t"'
+check "errors to a file" $'out\nls: nope: No such file or directory (os error 2)\nchitin: nope: command not found' 'echo out 2> err
+ls nope 2> err
+nope 2>> err
+cat err
+rm err'
+check "errors join the output" $'cat: nope: No such file or directory (os error 2)' 'cat nope 2>&1 | grep -v zzz | tail -n 1'
+check "2>&1 follows a file" $'cat: nope: No such file or directory (os error 2)' 'cat nope > both 2>&1
+cat both
+rm both'
+check "2 as a word" "2 a2" 'echo 2 a2'
+check "env" $'CHITIN_X=1\nCHITIN_X=1\n       0' 'env CHITIN_X=1 Y=2
+env | grep CHITIN_X
+chitin-sh -c env | grep CHITIN_X
+env -u CHITIN_X
+env | grep CHITIN_X | wc -l'
+check "env refuses bad names" $'chitin: env: expected NAME=value, got \'X\'\nchitin: env: cannot use \'=1\'' 'env X
+env =1' 1
+check "exit keeps the last status" "chitin: nope: command not found" 'nope
+exit' 127
+check "exit after success" "" 'nope 2> /dev/null
+echo ok > /dev/null
+exit'
+check "df and mount" $'/' 'for m in df | filter path == "/" and size > 0 { echo ${m.path} }
+if (mount | grep "on / type" > /dev/null) { } else { echo no root }'
+check "edit needs a terminal" "edit: needs a terminal: Not a tty (os error 25)" 'edit a.txt < b.txt' 1
+cp "$ROOT"/lib/chitin/kits/*.kit "$T/w/"
+check "the script in the README" "shell: 1" 'import fs
+fn large(dir) { return fs.files(dir) | filter size > 1MB }
+for f in large("../bin") { if (f.name == "shell") { echo "${f.name}: ${f.size / 1MB}" } }'
+rm "$T"/w/*.kit
 check "find ends on a link loop" $'dir/sub\ndir/sub/up' 'find dir'
 seq 60000 >"$T/w/big.txt"
 check "no deadlock on big text" "   60000" 'let s = cat big.txt
@@ -130,7 +199,7 @@ check "kill reports a missing process" "kill: 999999999: No such process (os err
 cp "$ROOT/examples/hello.chi" "$T/w/hello.chi"
 sed -i "s#/bin/chitin-sh#$T/bin/chitin-sh#; s# /bin # $T/bin #" "$T/w/hello.chi"
 chmod +x "$T/w/hello.chi"
-check "hello.chi" "$(printf 'hello from Chitin\nfiles over 1KB: 15, first: cat\ncountdown 3\ncountdown 2\ncountdown 1\nshell found\nshell\t%s\tT/bin/shell' "$(stat -c %s "$T/bin/shell")")" './hello.chi'
+check "hello.chi" "$(printf 'hello from Chitin\nfiles over 1KB: 23, first: cat\ncountdown 3\ncountdown 2\ncountdown 1\nshell found\nshell\t%s\tT/bin/shell' "$(stat -c %s "$T/bin/shell")")" './hello.chi'
 
 K="$T/w/kits"
 mkdir "$K"

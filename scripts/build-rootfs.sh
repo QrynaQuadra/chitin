@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 BIN_DIR="$CARGO_TARGET_DIR/$TARGET/release"
-TOOL_BINS=(ls cat mkdir rm uname cp mv wc grep head tail find ps kill poweroff reboot service)
+TOOL_BINS=(ls cat mkdir rm uname cp mv wc grep head tail find ps kill poweroff reboot service chmod ln touch sleep date df mount umount ping edit)
 REQUIRED_BINS=(init shell molt chitin-net "${TOOL_BINS[@]}")
 for bin in "${REQUIRED_BINS[@]}"; do
   if [[ ! -f "$BIN_DIR/$bin" ]]; then
@@ -29,6 +29,7 @@ done
 install -m 0644 "$ROOT/etc/chitin/network.toml" "$ROOTFS_DIR/etc/chitin/network.toml"
 install -m 0644 "$ROOT/etc/chitin/services.toml" "$ROOTFS_DIR/etc/chitin/services.toml"
 install -m 0644 "$ROOT/etc/chitin/molt.toml" "$ROOTFS_DIR/etc/chitin/molt.toml"
+install -m 0644 "$ROOT/etc/hostname" "$ROOTFS_DIR/etc/hostname"
 install -m 0644 "$ROOT/etc/resolv.conf" "$ROOTFS_DIR/etc/resolv.conf"
 install -m 0755 "$ROOT"/examples/*.chi "$ROOTFS_DIR/root/examples/"
 install -m 0644 "$ROOT"/lib/chitin/kits/*.kit "$ROOTFS_DIR/lib/chitin/kits/"

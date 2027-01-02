@@ -2,10 +2,10 @@
 //! under that lock, so a recorded pid always belongs to our process.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -60,6 +60,8 @@ pub struct Settings {
     pub pause: Duration,
     /// Time between SIGTERM and SIGKILL.
     pub patience: Duration,
+    /// Bytes of log to keep, twice: in `name.log` and in `name.log.1`.
+    pub log_limit: u64,
 }
 
 struct Inner {
@@ -216,11 +218,23 @@ impl Services {
         Ok(cmd.spawn()?.id() as i32)
     }
 
-    /// shortcut: logs grow without limit, rotate them when services run for weeks.
     fn open_log(&self, name: &str) -> io::Result<File> {
         fs::create_dir_all(&self.0.settings.logs)?;
         let path = self.0.settings.logs.join(format!("{name}.log"));
         OpenOptions::new().create(true).append(true).mode(0o640).open(path)
+    }
+
+    /// Shorten logs that are over the limit.
+    pub fn rotate_logs(&self) {
+        let names: Vec<String> = self.lock().iter().map(|s| s.def.name.clone()).collect();
+        for name in names {
+            let path = self.0.settings.logs.join(format!("{name}.log"));
+            if let Err(e) = rotate(&path, self.0.settings.log_limit) {
+                if e.kind() != io::ErrorKind::NotFound {
+                    eprintln!("[ WARN ] {}: {e}", path.display());
+                }
+            }
+        }
     }
 
     fn log(&self, name: &str, message: &str) {
@@ -293,6 +307,26 @@ impl Services {
     }
 }
 
+/// Move the end of a long log to `….log.1` and empty it. The service keeps its open file,
+/// so the file cannot be renamed; lines written during the copy may get lost.
+fn rotate(path: &Path, limit: u64) -> io::Result<()> {
+    let mut log = OpenOptions::new().read(true).write(true).open(path)?;
+    let length = log.metadata()?.len();
+    if length <= limit {
+        return Ok(());
+    }
+    log.seek(SeekFrom::Start(length - limit))?;
+    let mut old = Vec::new();
+    let copied = (&log).take(limit).read_to_end(&mut old).and_then(|_| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".1");
+        OpenOptions::new().create(true).write(true).truncate(true).mode(0o640).open(name)?.write_all(&old)
+    });
+    // Also after a failed copy: a full disk is the worst reason to let the log grow.
+    log.set_len(0)?;
+    copied
+}
+
 fn find<'a>(services: &'a mut [Service], name: &str) -> Result<&'a mut Service, String> {
     let found = services.iter_mut().find(|s| s.def.name == name);
     found.ok_or_else(|| format!("no service '{}' in services.toml", name.escape_default()))
@@ -314,22 +348,39 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    #[test]
+    fn long_logs_are_rotated() {
+        let b = Bench::new("log");
+        let path = b.dir.join("x.log");
+        let mut writer = OpenOptions::new().create(true).append(true).open(&path).unwrap();
+        writer.write_all(b"12345678").unwrap();
+        rotate(&path, 8).unwrap();
+        assert!(!b.dir.join("x.log.1").exists());
+        writer.write_all(b"9").unwrap();
+        rotate(&path, 8).unwrap();
+        // The service goes on with the file it has open.
+        writer.write_all(b"new").unwrap();
+        assert_eq!(fs::read(b.dir.join("x.log.1")).unwrap(), b"23456789");
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+    }
+
     struct Bench {
         services: Services,
         dir: PathBuf,
     }
 
     impl Bench {
-        fn new(config: &str) -> Bench {
-            let dir = std::env::temp_dir().join(format!("chitin-init-{}", std::process::id()));
+        fn new(name: &str) -> Bench {
+            let dir = std::env::temp_dir().join(format!("chitin-init-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
-            fs::write(dir.join("services.toml"), config).unwrap();
+            fs::write(dir.join("services.toml"), "").unwrap();
             let services = Services::new(Settings {
                 config: dir.join("services.toml"),
                 logs: dir.join("log"),
                 pause: Duration::from_millis(5),
                 patience: Duration::from_millis(300),
+                log_limit: 8,
             });
             Bench { services, dir }
         }
@@ -370,7 +421,7 @@ mod tests {
     fn life_of_services() {
         let _only = crate::tests::CHILDREN.lock().unwrap_or_else(|e| e.into_inner());
         unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) };
-        let b = Bench::new("");
+        let b = Bench::new("life");
         let dir = b.dir.display().to_string();
         let service = |name: &str, command: &str, restart: &str| {
             format!("[[service]]\nname = \"{name}\"\ncommand = \"{command}\"\nrestart = \"{restart}\"\n")

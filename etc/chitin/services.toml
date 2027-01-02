@@ -3,6 +3,12 @@
 command = "/bin/chitin-net apply"
 
 # Services run until stopped; output goes to /var/log/<name>.log (docs/services.md).
+
+# Ends at once when network.toml has a static address.
+[[service]]
+name = "dhcp"
+command = "/bin/chitin-net dhcp"
+
 # [[service]]
 # name = "klog"
 # command = "/bin/cat /proc/kmsg"
