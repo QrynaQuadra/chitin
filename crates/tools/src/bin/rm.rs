@@ -3,9 +3,11 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
-/// Also for `/..` or a path through a link.
-fn is_root(path: &Path) -> io::Result<bool> {
-    Ok(fs::canonicalize(path)?.parent().is_none())
+/// `/`, `.` and `..` in any spelling: always a mistake, and noticed only after the files are gone.
+fn is_protected(path: &Path) -> io::Result<bool> {
+    let dots = path.as_os_str().to_string_lossy();
+    let dots = dots.trim_end_matches('/').rsplit('/').next() == Some(".");
+    Ok(dots || path.file_name().is_none() || fs::canonicalize(path)?.parent().is_none())
 }
 
 fn remove(path: &Path, recursive: bool) -> io::Result<()> {
@@ -17,8 +19,8 @@ fn remove(path: &Path, recursive: bool) -> io::Result<()> {
         // An empty directory goes without -r.
         return fs::remove_dir(path);
     }
-    if is_root(path)? {
-        return Err(io::Error::new(ErrorKind::InvalidInput, "refusing to remove the root directory"));
+    if is_protected(path)? {
+        return Err(io::Error::new(ErrorKind::InvalidInput, "refusing to remove /, . or .."));
     }
     fs::remove_dir_all(path)
 }
@@ -62,8 +64,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_root_directory_is_known() {
-        assert!(is_root("/".as_ref()).unwrap() && is_root("/..".as_ref()).unwrap());
-        assert!(!is_root(&std::env::temp_dir()).unwrap());
+    fn protected_directories() {
+        let tmp = std::env::temp_dir();
+        for path in ["/", "/..", ".", "..", "./", "../", "../.."] {
+            assert!(is_protected(path.as_ref()).unwrap(), "{path}");
+        }
+        assert!(is_protected(&tmp.join(".")).unwrap() && is_protected(&tmp.join("..")).unwrap());
+        assert!(!is_protected(&tmp).unwrap());
     }
 }
