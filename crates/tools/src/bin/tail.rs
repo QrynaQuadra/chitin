@@ -1,24 +1,24 @@
 use std::collections::VecDeque;
 use std::env;
 use std::fs::File;
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Write};
 
 fn tail_file(n: usize, path: Option<&str>) -> io::Result<()> {
     let reader: Box<dyn BufRead> = match path {
         Some(p) => Box::new(io::BufReader::new(File::open(p)?)),
         None => Box::new(io::BufReader::new(io::stdin())),
     };
-    let mut buf: VecDeque<String> = VecDeque::new();
-    for line in reader.lines() {
+    let mut buf: VecDeque<Vec<u8>> = VecDeque::new();
+    for line in tools::byte_lines(reader) {
         buf.push_back(line?);
         if buf.len() > n {
             buf.pop_front();
         }
     }
     for line in buf {
-        tools::print_line(line);
+        tools::print_bytes(&line);
     }
-    Ok(())
+    io::stdout().flush()
 }
 
 fn main() {

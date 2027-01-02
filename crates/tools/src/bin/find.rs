@@ -3,19 +3,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-fn simple_glob_match(name: &str, pattern: &str) -> bool {
-    if pattern == "*" {
-        return true;
-    }
-    if let Some(suffix) = pattern.strip_prefix('*') {
-        return name.ends_with(suffix);
-    }
-    if let Some(prefix) = pattern.strip_suffix('*') {
-        return name.starts_with(prefix);
-    }
-    name == pattern
-}
-
 fn walk(dir: &Path, maxdepth: Option<usize>, name_glob: Option<&str>, depth: usize) -> io::Result<()> {
     if let Some(max) = maxdepth {
         if depth > max {
@@ -31,7 +18,7 @@ fn walk(dir: &Path, maxdepth: Option<usize>, name_glob: Option<&str>, depth: usi
             .file_name()
             .unwrap_or_default()
             .to_string_lossy();
-        if name_glob.is_none() || simple_glob_match(&base, name_glob.unwrap()) {
+        if name_glob.is_none_or(|glob| tools::glob::matches(glob, &base)) {
             tools::print_line(path.display());
         }
         // Not through symlinks: a link back up (as in /sys) would never end.

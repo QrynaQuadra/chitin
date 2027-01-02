@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["fs", "mount", "net", "process", "stdio", "termios", "time"] }
 
 [[bin]]
 name = "ls"
@@ -73,3 +73,43 @@ path = "src/bin/reboot.rs"
 [[bin]]
 name = "service"
 path = "src/bin/service.rs"
+
+[[bin]]
+name = "chmod"
+path = "src/bin/chmod.rs"
+
+[[bin]]
+name = "ln"
+path = "src/bin/ln.rs"
+
+[[bin]]
+name = "touch"
+path = "src/bin/touch.rs"
+
+[[bin]]
+name = "sleep"
+path = "src/bin/sleep.rs"
+
+[[bin]]
+name = "date"
+path = "src/bin/date.rs"
+
+[[bin]]
+name = "df"
+path = "src/bin/df.rs"
+
+[[bin]]
+name = "mount"
+path = "src/bin/mount.rs"
+
+[[bin]]
+name = "umount"
+path = "src/bin/umount.rs"
+
+[[bin]]
+name = "ping"
+path = "src/bin/ping.rs"
+
+[[bin]]
+name = "edit"
+path = "src/bin/edit.rs"

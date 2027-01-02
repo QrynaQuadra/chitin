@@ -3,7 +3,15 @@ use std::fs;
 use std::path::Path;
 
 fn copy_recursive(from: &Path, to: &Path) -> Result<(), String> {
-    let meta = fs::metadata(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    let meta = fs::symlink_metadata(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    // A link stays a link: followed, one that points back up would be copied without end.
+    #[cfg(unix)]
+    if meta.is_symlink() {
+        // Like a file, it replaces what an earlier copy left there.
+        let _ = fs::remove_file(to);
+        let target = fs::read_link(from).map_err(|e| format!("{}: {e}", from.display()))?;
+        return std::os::unix::fs::symlink(target, to).map_err(|e| format!("{}: {e}", to.display()));
+    }
     if meta.is_dir() {
         fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
         for entry in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
@@ -71,7 +79,11 @@ fn main() {
                 code = 1;
                 continue;
             }
-            copy_recursive(from, &to)
+            // `from` itself may be a link to a directory; copy what it points to.
+            match fs::canonicalize(from) {
+                Ok(from) => copy_recursive(&from, &to),
+                Err(e) => Err(format!("{}: {e}", from.display())),
+            }
         } else {
             if let Some(parent) = to.parent() {
                 let _ = fs::create_dir_all(parent);
