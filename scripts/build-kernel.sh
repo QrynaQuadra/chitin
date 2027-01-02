@@ -7,6 +7,11 @@ if [[ ! -f "$ARCHIVE_PATH" ]]; then
   echo "[chitin] Downloading $KERNEL_URL ..."
   curl -fL "$KERNEL_URL" -o "$ARCHIVE_PATH"
 fi
+# The sum comes from https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc
+if ! (cd "$BUILD_DIR" && sha256sum --check --strict "$ROOT/kernel/SHA256SUMS"); then
+  echo "[chitin] $ARCHIVE_PATH is not the pinned kernel source; delete it and try again." >&2
+  exit 1
+fi
 
 if [[ ! -d "$KERNEL_SRC_DIR" ]]; then
   echo "[chitin] Extracting kernel sources to $KERNEL_SRC_DIR ..."
