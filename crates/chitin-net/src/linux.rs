@@ -1,9 +1,11 @@
 use std::ffi::{c_char, c_void, CString};
 use std::mem;
+use std::net::UdpSocket;
+use std::os::fd::AsRawFd;
 
 use libc::{
-    ifreq, ioctl, socket, sockaddr, sockaddr_in, AF_INET, IFF_UP, SIOCGIFFLAGS, SIOCSIFADDR,
-    SIOCADDRT, SIOCSIFFLAGS, SIOCSIFNETMASK, SOCK_DGRAM,
+    ifreq, ioctl, sockaddr, sockaddr_in, AF_INET, IFF_UP, SIOCGIFFLAGS, SIOCSIFADDR, SIOCADDRT,
+    SIOCSIFFLAGS, SIOCSIFNETMASK,
 };
 
 /// Address in network byte order, as `s_addr` stores it.
@@ -82,11 +84,8 @@ fn bring_up(fd: i32, ifr: &mut ifreq) -> Result<(), String> {
 }
 
 pub fn set_ipv4(ifname: &str, addr: &str, netmask: &str) -> Result<(), String> {
-    let fd = unsafe { socket(AF_INET, SOCK_DGRAM, 0) };
-    if fd < 0 {
-        return Err("chitin-net: socket() failed".into());
-    }
-
+    let socket = control()?;
+    let fd = socket.as_raw_fd();
     let ip = parse_ipv4(addr)?;
     let mask = parse_ipv4(netmask)?;
 
@@ -102,8 +101,60 @@ pub fn set_ipv4(ifname: &str, addr: &str, netmask: &str) -> Result<(), String> {
     ifr.ifr_name = ifr_name(ifname)?;
     set_if_netmask(fd, &mut ifr, mask)
         .map_err(|e| format!("chitin-net: SIOCSIFNETMASK on {ifname}: {e}"))?;
+    Ok(())
+}
 
-    unsafe { libc::close(fd) };
+/// Any IPv4 socket takes the interface ioctls.
+fn control() -> Result<UdpSocket, String> {
+    UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("chitin-net: socket: {e}"))
+}
+
+fn request(ifname: &str) -> Result<ifreq, String> {
+    let mut ifr: ifreq = unsafe { mem::zeroed() };
+    ifr.ifr_name = ifr_name(ifname)?;
+    Ok(ifr)
+}
+
+pub fn up(ifname: &str) -> Result<(), String> {
+    let result = bring_up(control()?.as_raw_fd(), &mut request(ifname)?);
+    result.map_err(|e| format!("bring up {ifname}: {e}"))
+}
+
+/// Remove the address, and with it the routes that use it.
+pub fn clear_ipv4(ifname: &str) {
+    if let (Ok(socket), Ok(mut ifr)) = (control(), request(ifname)) {
+        // Fails when there is no address, which is just as good.
+        let _ = set_if_addr(socket.as_raw_fd(), &mut ifr, 0);
+    }
+}
+
+pub fn mac(ifname: &str) -> Result<[u8; 6], String> {
+    let mut ifr = request(ifname)?;
+    let fail = |what: &dyn std::fmt::Display| format!("{ifname}: {what}");
+    if unsafe { ioctl(control()?.as_raw_fd(), libc::SIOCGIFHWADDR as libc::Ioctl, &mut ifr) } < 0 {
+        return Err(fail(&std::io::Error::last_os_error()));
+    }
+    let address = unsafe { ifr.ifr_ifru.ifru_hwaddr };
+    if address.sa_family != libc::ARPHRD_ETHER {
+        return Err(fail(&"not an Ethernet interface"));
+    }
+    Ok(std::array::from_fn(|i| address.sa_data[i] as u8))
+}
+
+/// Send and receive only through this interface, even before it has an address.
+pub fn bind_to(socket: &UdpSocket, ifname: &str) -> Result<(), String> {
+    let result = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_BINDTODEVICE,
+            ifname.as_ptr().cast(),
+            ifname.len() as libc::socklen_t,
+        )
+    };
+    if result < 0 {
+        return Err(format!("bind to {ifname}: {}", std::io::Error::last_os_error()));
+    }
     Ok(())
 }
 
@@ -121,13 +172,9 @@ pub fn add_default_route(gateway: &str) -> Result<(), String> {
     route.rt_gateway = address(parse_ipv4(gateway)?);
     route.rt_flags = (libc::RTF_UP | libc::RTF_GATEWAY) as _;
 
-    let fd = unsafe { socket(AF_INET, SOCK_DGRAM, 0) };
-    if fd < 0 {
-        return Err("chitin-net: socket() failed".into());
-    }
-    let failed = unsafe { ioctl(fd, SIOCADDRT as libc::Ioctl, &route) } < 0;
+    let socket = control()?;
+    let failed = unsafe { ioctl(socket.as_raw_fd(), SIOCADDRT as libc::Ioctl, &route) } < 0;
     let e = std::io::Error::last_os_error();
-    unsafe { libc::close(fd) };
     if failed && e.raw_os_error() != Some(libc::EEXIST) {
         return Err(format!("chitin-net: default route via {gateway}: {e}"));
     }
