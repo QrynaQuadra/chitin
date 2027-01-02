@@ -19,13 +19,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install what the build needs
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-12 flex bison bc libelf-dev libssl-dev cpio qemu-system-x86
           rustup target add x86_64-unknown-linux-musl
-      - uses: actions/cache@v4
+          # test-molt.sh gets its private root directory from a user namespace.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -34,7 +36,7 @@ jobs:
           restore-keys: cargo-${{ hashFiles('Cargo.lock') }}-
       - name: Fast tests
         run: bash scripts/test-all.sh fast
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: kernel
         with:
           path: build/vmlinuz

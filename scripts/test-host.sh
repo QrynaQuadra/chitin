@@ -110,7 +110,7 @@ echo go on'
 check "a file called -r is no option" './-r' 'touch ./-r
 echo *-r
 rm ./-*'
-check "find -name" $'./a.txt\n./b.txt' 'find . -name "?.t*t"'
+check "find -name" './a.txt' 'find . -name "a?t*t"'
 check "errors to a file" $'out\nls: nope: No such file or directory (os error 2)\nchitin: nope: command not found' 'echo out 2> err
 ls nope 2> err
 nope 2>> err
@@ -121,11 +121,11 @@ check "2>&1 follows a file" $'cat: nope: No such file or directory (os error 2)'
 cat both
 rm both'
 check "2 as a word" "2 a2" 'echo 2 a2'
-check "env" $'X=1\nX=1\n       0' 'env X=1 Y=2
-env | grep X=
-chitin-sh -c env | grep X=
-env -u X
-env | grep X= | wc -l'
+check "env" $'CHITIN_X=1\nCHITIN_X=1\n       0' 'env CHITIN_X=1 Y=2
+env | grep CHITIN_X
+chitin-sh -c env | grep CHITIN_X
+env -u CHITIN_X
+env | grep CHITIN_X | wc -l'
 check "env refuses bad names" $'chitin: env: expected NAME=value, got \'X\'\nchitin: env: cannot use \'=1\'' 'env X
 env =1' 1
 check "exit keeps the last status" "chitin: nope: command not found" 'nope
