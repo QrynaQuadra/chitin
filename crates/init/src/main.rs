@@ -6,6 +6,7 @@ mod switch_root;
 
 use std::ffi::CString;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus};
@@ -107,6 +108,21 @@ fn mount_fs(source: &str, target: &str, fstype: &str) -> bool {
     res == 0
 }
 
+/// The first line of `/etc/hostname`, or `chitin`.
+fn set_hostname() {
+    let text = fs::read_to_string("/etc/hostname").unwrap_or_default();
+    let name = text.lines().next().unwrap_or("").trim();
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
+    let name = if !name.is_empty() && name.len() <= 64 && name.chars().all(plain) {
+        name
+    } else {
+        "chitin"
+    };
+    if unsafe { libc::sethostname(name.as_ptr().cast(), name.len()) } != 0 {
+        eprintln!("[ WARN ] Host name: {}", std::io::Error::last_os_error());
+    }
+}
+
 fn main() {
     println!("\n====================================");
     println!("              Chitin OS                 ");
@@ -123,12 +139,21 @@ fn main() {
     std::env::set_var("HOME", "/root");
     std::env::set_var("TERM", "linux");
 
+    set_hostname();
+    // Programs inside terminal windows and SSH need pseudo terminals.
+    mount_fs("devpts", "/dev/pts", "devpts");
+    // What belongs to this boot only must not stay on a root disk.
+    if mount_fs("tmpfs", "/run", "tmpfs") {
+        let _ = fs::set_permissions("/run", fs::Permissions::from_mode(0o755));
+    }
+
     shutdown::watch();
     let services = Services::new(Settings {
         config: "/etc/chitin/services.toml".into(),
         logs: "/var/log".into(),
         pause: Duration::from_secs(1),
         patience: Duration::from_secs(5),
+        log_limit: 1 << 20,
     });
     let (config, errors) = services.read_config();
     for e in errors {
@@ -138,6 +163,11 @@ fn main() {
         run_oneshot(command, &services);
     }
     services.start_all();
+    let logs = services.clone();
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(10));
+        logs.rotate_logs();
+    });
     if let Err(e) = control::listen(Path::new("/run/chitin/init.sock"), services.clone()) {
         eprintln!("[ WARN ] No service control: {e}");
     }
@@ -176,6 +206,7 @@ mod tests {
             logs: "/nonexistent".into(),
             pause: Duration::ZERO,
             patience: Duration::ZERO,
+            log_limit: 0,
         });
         unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) };
         for i in 0..1000 {
