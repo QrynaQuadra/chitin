@@ -21,7 +21,9 @@ fn run(src: &str) -> Result<Value, String> {
     let mut sh = Shell::default();
     sh.last = vec![entry("a", 10), entry("b", 2000), entry("c", 3000)];
     match sh.run(src) {
-        Ok(()) => Ok(sh.vars.remove("r").unwrap_or(Value::Str(format!("status {}", sh.status)))),
+        Ok(()) | Err(Stop::Return(_)) => {
+            Ok(sh.var("r").cloned().unwrap_or(Value::Str(format!("status {}", sh.status))))
+        }
         Err(Stop::Interrupted) => Err("interrupted".into()),
         Err(Stop::Exit(code)) => Err(format!("exit {code}")),
         Err(Stop::Error { incomplete: true, .. }) => Err("incomplete".into()),
@@ -87,13 +89,32 @@ fn errors_are_loud() {
         ("echo x | filter size > 1", "1: filter: needs objects, e.g. from ls"),
         ("filter size > 1 oops", "1: filter: unexpected text after the condition"),
         ("echo a && echo b", "1: '&&' is not supported; use if (command) { … }"),
-        ("fn f { }", "1: 'fn' is not available before Phase 3.6"),
+        ("fn f { }", "1: fn: expected '(' right after 'f'"),
+        ("return 1", "1: return: only inside fn"),
+        ("if (true) { fn f() { } }", "1: fn: only at the top level"),
+        ("fn f(a, a) { }", "1: fn: parameter 'a' appears twice"),
+        ("fn f(a) { }\nf()", "2: f: expected 1 arguments, got 0"),
+        ("fn f() { echo }\nlet r = f()", "2: f: returned no value"),
+        ("fn f() {\n  let x = 1 / 0\n}\nf()", "2: division by zero"),
+        ("nope(1)", "1: unknown function 'nope'"),
+        ("text.join(1)", "1: no kit 'text'; add: import text"),
+        ("echo | len(1)", "1: a function can only start a pipeline"),
+        ("export let x = 1", "1: export: only a .kit can export"),
+        ("import \"a-b.kit\"", "1: import: 'a-b' cannot be used as a name"),
+        ("object data note { }", "1: object: expected a name with a capital first letter"),
+        ("object data N { ref: String }", "1: object: 'ref' belongs to resource objects"),
+        ("object resource N { a: Int }", "1: object: a resource needs the field ref: String"),
+        ("object data N { a: Int }\nN({a: \"1\"})", "2: N.a: expected Int, got String"),
+        ("object data N { a: Int }\nN({a: 1, b: 2})", "2: N: unknown field 'b'"),
+        ("object data N { a: Int }\nN({})", "2: N: missing field 'a'"),
+        ("split(\"a\", \"\")", "1: split: the separator is empty"),
+        ("int(\"4x\")", "1: int: not a whole number: '4x'"),
         ("if (1) { }", "1: expected a Bool condition, got Int"),
         ("let r = 1 < 2 < 3", "1: comparisons cannot be chained; use 'and'"),
         ("filter\n", "1: filter: expected a condition, e.g. size > 1024"),
         ("echo a | | echo b", "1: missing command"),
     ] {
-        assert_eq!(run(src), Err(want.into()), "{src}");
+        assert_eq!(run(&format!("{src}\n")), Err(want.into()), "{src}");
     }
     let deep = format!("let r = {}1{}", "(".repeat(5000), ")".repeat(5000));
     assert_eq!(run(&deep), Err("1: nested too deeply".into()));
@@ -152,4 +173,37 @@ fn objects_from_json() {
     for bad in ["{", "[]", r#"{"kind":"a"}"#, r#"{"kind":"a","fields":{"n":[1]}}"#, r#"{"kind":"a","fields":{}} x"#] {
         assert!(parse_jsonl(bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn functions() {
+    assert_eq!(run("fn add(a, b) { return a + b }\nlet r = add(1, 2) * 2"), int(6));
+    assert_eq!(run("fn fact(n) { if (n < 2) { return 1 }\nreturn n * fact(n - 1) }\nlet r = fact(10)"), int(3628800));
+    // A function reads outer variables but its own `let` stays inside.
+    assert_eq!(run("let r = 1\nfn f() { let r = r + 1\nreturn r }\nlet got = f()\nlet r = [r, got]"), Ok(Value::List(vec![Value::Int(1), Value::Int(2)])));
+    // Names of a function body are unknown after it, so `ls` style commands still parse.
+    assert_eq!(run("fn f(echo) { return echo }\nlet r = echo hi"), text("hi"));
+    assert_eq!(run("fn f() { return echo hi | cat-nope }\nf()"), text("status 127"));
+    assert_eq!(run("fn f() {"), Err("incomplete".into()));
+    assert_eq!(run("fn f() { exit 4 }\nlet x = f()"), Err("exit 4".into()));
+    assert_eq!(names("fn big(min) { return filter size > min }\nlet r = big(1KB) | filter name != \"c\""), ["b"]);
+    assert_eq!(names("fn is(n) { return n == \"b\" }\nlet r = filter is(name)"), ["b"]);
+    assert_eq!(run("let r = \"<${trim(\" x \")}>\""), text("<x>"));
+    assert_eq!(run("let r = len(split(\"a,b,\", \",\") + [1])"), int(4));
+    assert_eq!(run("let r = int(\" 42 \") + len(\"\u{e7}a\")"), int(44));
+}
+
+#[test]
+fn object_templates() {
+    let note = "object data Note { title: String, size: Int }\nlet n = Note({size: 3, title: \"x\"})\n";
+    assert_eq!(run(&format!("{note}let r = \"${{n.kind}} ${{n.title}} ${{n.size}}\"")), text("Note x 3"));
+    let list = format!("{note}fn all() {{ return [n] }}\nlet r = all() | filter size > 2 | show");
+    assert_eq!(run(&list), text("size=3\ttitle=x"));
+    // A pipe out of the object shell carries only the reference.
+    let disk = "object resource Disk { ref: String, size: Int }\nlet d = [Disk({ref: \"disk:a\", size: 3})]\n";
+    let out = std::env::temp_dir().join(format!("chitin-ref-{}", std::process::id()));
+    let src = format!("{disk}$d > \"{}\"", out.display().to_string().replace('\\', "/"));
+    assert_eq!(run(&src), text("status 0"));
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "disk:a\n");
+    std::fs::remove_file(out).unwrap();
 }

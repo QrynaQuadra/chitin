@@ -132,7 +132,77 @@ sed -i "s#/bin/chitin-sh#$T/bin/chitin-sh#; s# /bin # $T/bin #" "$T/w/hello.chi"
 chmod +x "$T/w/hello.chi"
 check "hello.chi" "$(printf 'hello from Chitin\nfiles over 1KB: 15, first: cat\ncountdown 3\ncountdown 2\ncountdown 1\nshell found\nshell\t%s\tT/bin/shell' "$(stat -c %s "$T/bin/shell")")" './hello.chi'
 
-got="$(cd "$T/w" && printf 'if (true) {\necho multi\n}\nlet x = 4\necho $x\nbad(\nexit 5\n' | PATH="$T/bin" "$T/bin/shell" 2>&1)" && code=0 || code=$?
+K="$T/w/kits"
+mkdir "$K"
+cp "$ROOT"/lib/chitin/kits/*.kit "$K/"
+cat >"$K/a.kit" <<'KIT'
+import b
+import "b.kit"
+export let big = 2KB
+let hidden = 1
+fn secret() { return hidden }
+export fn two() { return secret() + b.one() }
+export fn broken() {
+  return 1 / 0
+}
+KIT
+echo 'export fn one() { return 1 }' >"$K/b.kit"
+echo 'import y' >"$K/x.kit"
+echo 'import x' >"$K/y.kit"
+echo 'echo side effect' >"$K/cmd.kit"
+echo 'let = 1' >"$K/bad.kit"
+echo 'import "kits/a.kit"
+echo $x' >"$T/w/outer.chi"
+check "kit functions and values" $'2\n2048' 'import "kits/a.kit"
+echo ${a.two()}
+let x = a.big
+echo $x'
+check "kit names are private" "chitin: -c:2: kit 'a' exports no function 'secret'" 'import "kits/a.kit"
+a.secret()' 1
+check "kit values are private" "chitin: -c:2: kit 'a' exports no value 'hidden'" 'import "kits/a.kit"
+echo ${a.hidden}' 1
+check "kit error names both lines" "chitin: -c:2: T/w/kits/a.kit:8: division by zero" 'import "kits/a.kit"
+a.broken()' 1
+check "circular import" "chitin: -c:1: T/w/kits/x.kit:1: T/w/kits/y.kit:1: circular import: T/w/kits/x.kit -> T/w/kits/y.kit -> T/w/kits/x.kit" 'import "kits/x.kit"' 1
+check "kit with a command" "chitin: -c:1: T/w/kits/cmd.kit:1: a .kit holds only import, let, fn and object" 'import "kits/cmd.kit"' 1
+check "kit with a syntax error" "chitin: -c:1: T/w/kits/bad.kit:1:5: let: expected a variable name" 'import "kits/bad.kit"' 1
+check "missing kit" "chitin: -c:1: import: no kit 'nope' (looked for nope.kit, /lib/chitin/kits/nope.kit)" 'import nope' 1
+check "endless recursion is an error" "chitin: -c:1: f: calls are nested too deeply" 'fn f(n) { return f(n + 1) }
+f(1)' 1
+deep="$(printf '(%.0s' {1..55})f(n)$(printf ')%.0s' {1..55})"
+check "endless recursion in deep expressions" "chitin: -c:1: f: calls are nested too deeply" "fn f(n) { return $deep }
+f(1)" 1
+check "endless recursion through a pipeline" "chitin: -c:1: f: calls are nested too deeply" 'fn f(n) { if (true) { f(n) | filter f(n) } }
+f(1)' 1
+check "function status and output" $'inside\nls: bad: No such file or directory (os error 2)' 'fn f() {
+echo inside
+ls bad
+}
+f()' 1
+check "text.kit" $'a-b-3\ntrue false true false\nx..y\n3' 'import "kits/text.kit"
+echo ${text.join(["a", "b", 3], "-")}
+echo ${text.contains("chitin", "iti")} ${text.contains("a", "b")} ${text.starts_with("chitin", "chi")} ${text.starts_with("chitin", "hi")}
+echo ${text.replace("x--y", "-", ".")}
+echo ${len(text.words(" one  two	three "))}'
+check "fs.kit" $'one\ntwo\n2\nb.txt\ndir\n14' 'import "kits/fs.kit"
+fs.write("new.txt", "one")
+fs.append("new.txt", "two")
+echo ${fs.read("new.txt")}
+echo ${len(fs.lines("new.txt"))}
+rm new.txt
+fs.files(".") | filter name == "b.txt"
+fs.dirs(".") | filter name == "dir"
+let small = ls b.txt
+echo ${fs.total(small)}'
+code=0
+got="$(cd / && PATH="$T/bin" "$T/bin/chitin-sh" "$T/w/outer.chi" 2>&1)" || code=$?
+if [[ "$code" == 0 ]]; then echo "[ OK ] imports start at the script, not at the current directory"; else echo "[FAIL] outer.chi: $got"; FAIL=1; fi
+code=0
+got="$("$T/bin/chitin-sh" "$K/a.kit" 2>&1)" || code=$?
+if [[ "$code" == 1 && "$got" == *"are modules, not scripts" ]]; then echo "[ OK ] a kit does not run"; else echo "[FAIL] a.kit: $got"; FAIL=1; fi
+rm -r "$K" "$T/w/outer.chi"
+
+got="$(cd "$T/w" && printf 'if (true) {\necho multi\n}\nlet x = 4\necho $x\nbad)\nexit 5\n' | PATH="$T/bin" "$T/bin/shell" 2>&1)" && code=0 || code=$?
 if [[ "$code" == 5 && "$got" == *multi* && "$got" == *"> 4"* ]]; then
   echo "[ OK ] interactive blocks, variables, exit code"
 else

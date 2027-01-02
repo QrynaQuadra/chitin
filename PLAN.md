@@ -256,34 +256,34 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 
 **Out of scope:** dependencies between services, timers, log rotation, running as another user.
 
-**Review gate:** maintainer review of the 3.6a PR before 3.6b starts.
+**Review gate:** lifted by the maintainer on 2027-01-01: 3.6b starts right after 3.6a; both are reviewed afterwards.
 
 ---
 
 ## Phase 3.6b — Chitin Kit Modules, Functions & Resource Objects
 
 **Short name:** Phase 3.6b.  
-**Depends on:** 3.6a review gate.  
+**Depends on:** 3.6a.  
 **Goal:** **`.kit`** modules, **`fn`**, **`object`** templates (data & resource), **`import`**, hardened resource references, standard kit libraries.
 
 ### 3.6.1 Language & modules
 
 **Definition of Done**
 
-- [ ] **`fn`** definitions in `.kit` (and optional `.chi` if SPEC allows at coding time).
-- [ ] **`object`** templates distinguishing **data** vs **resource** shapes; align with Envelope `kind` + `fields.ref` / capabilities.
-- [ ] **`import`** from relative path, **cwd**, and **`/lib/chitin/kits/`**.
-- [ ] Loader: **circular import** detection; **duplicate** module load cache; clear errors.
-- [ ] **Authority / isolation:** resource mutations require runtime checks; modules cannot bypass ref model.
-- [ ] `.kit` **not** runnable as standalone script (documented error).
+- [x] **`fn`** definitions in `.kit`, `.chi` and the interactive shell.
+- [x] **`object`** templates distinguishing **data** vs **resource** shapes; align with Envelope `kind` + `fields.ref` / capabilities.
+- [x] **`import`** from a relative path, the importing file's directory (cwd in the interactive shell), and **`/lib/chitin/kits/`**.
+- [x] Loader: **circular import** detection; **duplicate** module load cache; clear errors.
+- [x] **Authority / isolation:** resource mutations require runtime checks; modules cannot bypass ref model.
+- [x] `.kit` **not** runnable as standalone script (documented error).
 
 ### 3.6.2 Standard libraries & rootfs
 
 **Definition of Done**
 
-- [ ] Ship initial **`.kit`** set under **`/lib/chitin/kits/`** (minimum: **`fs.kit`**, **`text.kit`** — extend if time).
-- [ ] `build-rootfs.sh` installs `/lib/chitin/kits/`; at least one `.chi` sample uses `import`.
-- [ ] Smoke: `chitin-sh examples/import-demo.chi` (or equivalent) exit 0 in QEMU.
+- [x] Ship initial **`.kit`** set under **`/lib/chitin/kits/`** (minimum: **`fs.kit`**, **`text.kit`** — extend if time).
+- [x] `build-rootfs.sh` installs `/lib/chitin/kits/`; at least one `.chi` sample uses `import`.
+- [x] Smoke: `scripts/qemu-smoke-phase36b.sh` runs `examples/import-demo.chi` in QEMU.
 
 ### 3.6.3 Resource objects (MVP)
 
@@ -314,7 +314,7 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 | **Phase 3.5** | Merged (PR #1) |
 | **Phase 3.5.1** | Merged (PR #2) |
 | **Phase 3.6a** | Implemented, smokes pass; waiting for maintainer review |
-| **Phase 3.6b** | Design recorded — after the 3.6a review |
+| **Phase 3.6b** | Implemented, smokes pass; waiting for maintainer review |
 | Scripts / kernel | New smoke scripts as tracks land |
 | `libc` binary score | **9.5%** (2 of 21) |
 
@@ -322,5 +322,5 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 
 ## Active sprint (design updated — implementation gated)
 
-1. Maintainer reviews Phase 3.6a → start 3.6b
+1. Maintainer reviews Phase 3.6a and 3.6b
 2. Phase 4+ after Phase 3.6 review + **`approved — start Phase 4`**

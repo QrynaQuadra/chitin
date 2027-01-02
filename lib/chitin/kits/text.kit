@@ -1,0 +1,32 @@
+# text.kit: work with strings.
+
+export fn lines(s) { return split(s, "\n") }
+
+# Parts between spaces, tabs and line ends.
+export fn words(s) {
+    let out = []
+    for line in split(s, "\n") {
+        for part in split(line, "\t") {
+            for word in split(part, " ") {
+                if (trim(word) != "") { let out = out + [trim(word)] }
+            }
+        }
+    }
+    return out
+}
+
+export fn join(list, by) {
+    let out = ""
+    let first = true
+    for item in list {
+        if (first) { let out = "$item" } else { let out = "$out$by$item" }
+        let first = false
+    }
+    return out
+}
+
+export fn contains(s, part) { return part == "" or len(split(s, part)) > 1 }
+
+export fn starts_with(s, part) { return part == "" or split(s, part)[1] == "" }
+
+export fn replace(s, from, to) { return join(split(s, from), to) }

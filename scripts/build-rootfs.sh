@@ -14,7 +14,7 @@ done
 
 echo "[chitin] Assembling rootfs at $ROOTFS_DIR ..."
 rm -rf "$ROOTFS_DIR"
-mkdir -p "$ROOTFS_DIR"/{bin,etc,proc,sys,dev,tmp,run,var/lib/molt,etc/chitin,root/examples}
+mkdir -p "$ROOTFS_DIR"/{bin,etc,proc,sys,dev,tmp,run,var/lib/molt,etc/chitin,lib/chitin/kits,root/examples}
 
 install -m 0755 "$BIN_DIR/init" "$ROOTFS_DIR/bin/init"
 install -m 0755 "$BIN_DIR/shell" "$ROOTFS_DIR/bin/shell"
@@ -30,7 +30,8 @@ install -m 0644 "$ROOT/etc/chitin/network.toml" "$ROOTFS_DIR/etc/chitin/network.
 install -m 0644 "$ROOT/etc/chitin/services.toml" "$ROOTFS_DIR/etc/chitin/services.toml"
 install -m 0644 "$ROOT/etc/chitin/molt.toml" "$ROOTFS_DIR/etc/chitin/molt.toml"
 install -m 0644 "$ROOT/etc/resolv.conf" "$ROOTFS_DIR/etc/resolv.conf"
-install -m 0755 "$ROOT/examples/hello.chi" "$ROOTFS_DIR/root/examples/hello.chi"
+install -m 0755 "$ROOT"/examples/*.chi "$ROOTFS_DIR/root/examples/"
+install -m 0644 "$ROOT"/lib/chitin/kits/*.kit "$ROOTFS_DIR/lib/chitin/kits/"
 
 "$ROOT/scripts/build-example-molt.sh"
 install -m 0644 "$BUILD_DIR/example-hello.molt" "$ROOTFS_DIR/var/lib/molt/example-hello.molt"

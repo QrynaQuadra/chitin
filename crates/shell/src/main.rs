@@ -3,6 +3,7 @@ mod edit;
 mod eval;
 mod exec;
 mod ir;
+mod kit;
 mod object;
 mod parse;
 #[cfg_attr(not(unix), path = "term_stub.rs")]
@@ -14,8 +15,9 @@ mod value;
 use std::env;
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process;
+use std::rc::Rc;
 
 use exec::{Shell, Stop};
 use term::{Input, Terminal};
@@ -26,14 +28,19 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let code = match args.as_slice() {
         [] => interactive(),
-        [flag, src, ..] if flag == "-c" => run_source(src, "-c"),
+        [flag, src, ..] if flag == "-c" => run_source(src, "-c", PathBuf::new()),
         [flag, ..] if flag == "-c" => usage(),
         [path, ..] if path.ends_with(".kit") => {
             eprintln!("chitin: {path}: .kit files are modules, not scripts");
             1
         }
         [path, ..] => match fs::read_to_string(path) {
-            Ok(src) => run_source(&src, path),
+            Ok(src) => {
+                // `import` starts from the real place of the script, also after `cd`.
+                let file = fs::canonicalize(path).unwrap_or_default();
+                let dir = file.parent().unwrap_or(Path::new("")).to_path_buf();
+                run_source(&src, path, dir)
+            }
             Err(e) => {
                 eprintln!("chitin: {path}: {e}");
                 127
@@ -48,10 +55,12 @@ fn usage() -> i32 {
     2
 }
 
-fn run_source(src: &str, origin: &str) -> i32 {
+fn run_source(src: &str, origin: &str, dir: PathBuf) -> i32 {
     let mut shell = Shell::default();
+    Rc::make_mut(&mut shell.scope).dir = dir;
     match shell.run(src) {
-        Ok(()) => shell.status,
+        // The parser allows `return` only inside fn.
+        Ok(()) | Err(Stop::Return(_)) => shell.status,
         Err(Stop::Exit(code)) => code,
         Err(Stop::Interrupted) => 130,
         Err(Stop::Error { line, col, msg, .. }) => {
@@ -102,7 +111,7 @@ fn interactive() -> i32 {
         // A Ctrl-C from before this command must not stop it.
         term::interrupted();
         match shell.run(&input) {
-            Ok(()) => {}
+            Ok(()) | Err(Stop::Return(_)) => {}
             Err(Stop::Exit(code)) => return code,
             Err(Stop::Interrupted) => {
                 println!();
