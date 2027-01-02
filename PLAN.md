@@ -313,8 +313,8 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 | `molt` + `chitin-net` | **Phase 3 v1 signed off** |
 | **Phase 3.5** | Merged (PR #1) |
 | **Phase 3.5.1** | Merged (PR #2) |
-| **Phase 3.6a** | Implemented, smokes pass; waiting for maintainer review |
-| **Phase 3.6b** | Implemented, smokes pass; waiting for maintainer review |
+| **Phase 3.6a** | Merged (PR #3) |
+| **Phase 3.6b** | Merged (PR #4) |
 | Scripts / kernel | New smoke scripts as tracks land |
 | `libc` binary score | **9.5%** (2 of 21) |
 
@@ -322,5 +322,5 @@ Tracked in **`docs/libc-budget.md`** (binary score on `/bin` musl artifacts). Ph
 
 ## Active sprint (design updated — implementation gated)
 
-1. Maintainer reviews Phase 3.6a and 3.6b
-2. Phase 4+ after Phase 3.6 review + **`approved — start Phase 4`**
+1. Phase 3.6 is merged (2027-01-02); choose what comes next
+2. Phase 4+ needs **`approved — start Phase 4`**

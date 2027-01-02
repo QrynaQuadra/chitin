@@ -195,8 +195,8 @@ Frozen baseline **boot + basic skeleton** — not a daily-driver / wide CLI.
 
 ### Phase 3.6 — Services, then language
 
-- [x] 3.6a: supervised services, `service list | filter state == "failed" | show` (`docs/services.md`, in review)
-- [x] 3.6b: `fn`, `import`, `.kit` modules, object templates (`docs/chi.md`, in review)
+- [x] 3.6a: supervised services, `service list | filter state == "failed" | show` (`docs/services.md`)
+- [x] 3.6b: `fn`, `import`, `.kit` modules, object templates (`docs/chi.md`)
 
 ### Phase 4 — Graphics foundation
 
